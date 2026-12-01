@@ -74,6 +74,7 @@ describe('/api/me while not live', () => {
         leader: { name, isAdmin: false, notificationsOn: true },
         live: false,
         behind: [],
+        upcoming: [],
         generatedAt: '2026-01-15T14:00:00Z',
       });
       expect('admin' in r.me).toBe(false);

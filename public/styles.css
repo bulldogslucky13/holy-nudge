@@ -503,6 +503,49 @@ details.group > .list { padding: 4px 4px 8px; }
   .fu-chevron { transition: transform 0.15s ease; }
 }
 
+/* ---------- Mine: coming up this week (quieter than an overdue card: no stripe, no clay, no filled button) ---------- */
+
+.up { display: grid; gap: 8px; margin-top: 28px; }
+.up-head { display: flex; align-items: baseline; gap: 6px; padding: 0 4px; }
+.up-head h2 { font-size: 1.05rem; }
+.up-count { color: var(--muted); font-weight: 600; font-size: 0.95rem; }
+.up-sub { padding: 0 4px; }
+.up-list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.up-row + .up-row { border-top: 1px solid var(--line); }
+.up-toggle {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 14px 10px 16px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.up-toggle:focus-visible { outline-offset: -3px; }
+.up-name { flex: 1 1 auto; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.up-when { flex: 0 0 auto; color: var(--muted); font-size: 0.9rem; }
+.up-toggle[aria-expanded="true"] .fu-chevron { transform: rotate(-135deg); margin-top: 4px; }
+.up-body { display: grid; gap: 10px; padding: 0 16px 14px; }
+.up-body[hidden] { display: none; }
+.up-body .meta { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
+.up-body .actions .btn { min-height: 44px; }
+.up-body .actions .btn.open-chms { flex: 1.7 1 auto; }
+
 .section { display: grid; gap: 12px; margin-bottom: 26px; }
 .section > p { margin-top: -6px; }
 

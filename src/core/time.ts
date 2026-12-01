@@ -47,6 +47,11 @@ export function addDays(date: string, days: number): string {
   return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
 }
 
+/** Whole calendar days from one "YYYY-MM-DD" date to another (negative when `to` is earlier). */
+export function calendarDaysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / (24 * HOUR_MS));
+}
+
 /** Offset (ms) of `timeZone` from UTC at an instant: local wall time minus UTC. */
 const wallFormatters = new Map<string, Intl.DateTimeFormat>();
 

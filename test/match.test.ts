@@ -465,7 +465,7 @@ describe('GET /api/me and matching', () => {
     const before = withoutVisit();
     for (const who of [tok.leader, tok.newbie]) {
       const body = (await (await call(me, '/api/me', who)).json()) as Record<string, unknown>;
-      expect(Object.keys(body).sort()).toEqual(['behind', 'generatedAt', 'leader', 'live']);
+      expect(Object.keys(body).sort()).toEqual(['behind', 'generatedAt', 'leader', 'live', 'upcoming']);
     }
     expect(withoutVisit()).toEqual(before);
     expect(rowById(byName)!.chms).toBeNull();

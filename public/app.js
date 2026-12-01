@@ -13,7 +13,7 @@
   var host = location.hostname;
   var isLocal = host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
   var query = new URLSearchParams(location.search);
-  /* localhost only: leader | admin | invalid | empty, plus the pre-launch previews
+  /* localhost only: leader | admin | invalid | empty | caughtup (nothing behind, several coming up), plus the pre-launch previews
      (real data not connected yet): prelaunch (a non-staff leader, starts at onboarding; add &fake=1 to click through),
      prelaunch-off (non-staff, notifications not on: the "finish setting up" screen),
      prelaunch-done (non-staff, all set up: the "you're all set" screen), admin-sample (staff seeing sample data),
@@ -240,6 +240,16 @@
     return item;
   }
 
+  function mockUpcoming(id, queueId, queueName, status, days, name, phone) {
+    var d = new Date();
+    d.setDate(d.getDate() + days);
+    var due = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    var item = mockItem(id, queueId, queueName, status, due, null, name, phone, { daysUntilDue: days });
+    delete item.daysOverdue;
+    if (!phone) item.individual.phone = null;
+    return item;
+  }
+
   var hoursAgo = function (h) { return new Date(Date.now() - h * 3600000).toISOString(); };
   // All made up. A mix on purpose: staff and servant leaders, notifications on and off, one with no working link,
   // two added by name and not matched to Lead yet (17, 18), and the owner unmatched (15, which other staff can't change).
@@ -299,10 +309,20 @@
       mockItem('e2', 'q4', 'Bible Study Hosts & Events Team', 'IN_PROCESS', '2026-11-14', 3, 'Rowan Placeholder', '405-555-0102'),
       mockItem('e3', 'q3', 'Outreach Team', 'NOT_STARTED', '2026-11-25', null, 'Maple Sample-Longname-Hyphenated', null),
     ];
+    // Coming due, not late (all made up): 0, 1, 3, 5 and 7 days away. Mocks carry phones inline (no /api/phone call);
+    // one has none, to show the row with "Open in ChMS" only.
+    var upcoming = [
+      mockUpcoming('e40', 'q3', 'Outreach Team', 'IN_PROCESS', 0, 'Wren Imaginary', '405-555-0140'),
+      mockUpcoming('e41', 'q4', 'Bible Study Hosts & Events Team', 'WAITING', 1, 'Bellamy Notaperson', '405-555-0141'),
+      mockUpcoming('e42', 'q3', 'Outreach Team', 'IN_PROCESS', 3, 'Juniper Madeup', null),
+      mockUpcoming('e43', 'q3', 'Outreach Team', 'WAITING', 5, 'Oakley Pretendsworth', '405-555-0143'),
+      mockUpcoming('e44', 'q4', 'Bible Study Hosts & Events Team', 'IN_PROCESS', 7, 'Linden Fauxman', '405-555-0144'),
+    ];
     var me = {
       leader: { name: admin ? 'Quinn Adminson' : 'Sam Fakename', isAdmin: admin, notificationsOn: mock === 'prelaunch-done' },
       live: !mockPrelaunch && mock !== 'admin-sample',
-      behind: mock === 'empty' || mockPrelaunch ? [] : items,
+      behind: mock === 'empty' || mock === 'caughtup' || mockPrelaunch ? [] : items,
+      upcoming: mock === 'empty' || mockPrelaunch ? [] : upcoming,
       generatedAt: new Date().toISOString(),
     };
     if (mockPrelaunch) return me; // the server sends no sample data to non-staff before launch
@@ -585,6 +605,8 @@
     rf: 'idle', // the Refresh button the leader tapped: idle | busy (request or minimum time running) | done (tick showing)
     rfFresh: false, // the next header render plays the halo glow once (then false, so a tab switch does not replay it)
     fu: { q: {}, g: {} }, // Follow-ups: what the viewer opened or closed by hand (queue id -> bool, queue+leader -> bool); memory only
+    up: {}, // Mine, "Coming up this week": rows the viewer opened or closed by hand (entry id -> bool); memory only
+    upPhone: {}, // entry id -> phone fetched on demand for a coming-up row (a string), or null once asked; memory only
     rfFailed: false, // the last tapped refresh failed: its note (text) shows under the header until one succeeds
   };
   if (mock) {
@@ -1369,10 +1391,109 @@
     var n = behind.length;
     var head = h('div', { class: 'hello' }, h('h1', {}, greeting()), h('p', { class: 'lead' }, n === 0 ? 'Nothing is waiting on you today.' : n + ' ' + plural(n, 'student', 'students') + ' would love to hear from you.'));
     var banner = notificationsBanner();
+    // Students coming due this week: not late, never counted above, shown quietly after the main list (or the caught-up panel).
+    var coming = comingUpSection(Array.isArray(S.me.upcoming) ? S.me.upcoming : []);
     if (n === 0) {
-      return h('div', {}, head, banner, emptyState('You’re all caught up', 'Nobody is waiting on you right now. Thank you for caring for these students so well.'));
+      return h('div', {}, head, banner, emptyState('You’re all caught up', 'Nobody is waiting on you right now. Thank you for caring for these students so well.'), coming);
     }
-    return h('div', {}, head, banner, h('ul', { class: 'list' }, behind.map(function (i) { return personCard(i); })));
+    return h('div', {}, head, banner, h('ul', { class: 'list' }, behind.map(function (i) { return personCard(i); })), coming);
+  }
+
+  /* ---------------------------------------------------------------- coming up this week (Mine) */
+
+  var UP_OPEN_DAYS = 3; // rows due within this many days start open (the server looks up their phones with the page)
+
+  function upWhen(days) {
+    if (days === 0) return 'Due today';
+    if (days === 1) return 'Due tomorrow';
+    return 'Due in ' + days + ' days';
+  }
+
+  function comingUpSection(items) {
+    if (!items.length) return null;
+    return h(
+      'section',
+      { class: 'up', 'aria-labelledby': 'up-title' },
+      h('div', { class: 'up-head' }, h('h2', { id: 'up-title' }, 'Coming up this week'), h('span', { class: 'up-count' }, '(' + items.length + ')')),
+      h('p', { class: 'muted small up-sub' }, 'Not late, just coming due. A good week to say hello.'),
+      h('ul', { class: 'up-list' }, items.map(upRow))
+    );
+  }
+
+  /* The phone for a coming-up row: what the server sent, else what was fetched for it this session. */
+  function upPhone(item) {
+    var ind = item.individual || {};
+    if (ind.phone) return ind.phone;
+    return typeof S.upPhone[item.entryId] === 'string' ? S.upPhone[item.entryId] : null;
+  }
+
+  /* Text and Call when a phone is known, and Open in ChMS as an outline button (quieter than an overdue card). */
+  function upActions(item) {
+    var ind = item.individual || {};
+    var phone = cleanPhone(upPhone(item));
+    var kids = [];
+    if (phone) {
+      kids.push(h('a', { class: 'btn', href: 'sms:' + phone, 'aria-label': 'Text ' + (ind.name || '') }, 'Text'));
+      kids.push(h('a', { class: 'btn', href: 'tel:' + phone, 'aria-label': 'Call ' + (ind.name || '') }, 'Call'));
+    }
+    var openUrl = item.entryUrl || item.queueUrl;
+    if (openUrl) {
+      kids.push(h('a', { class: 'btn open-chms', href: openUrl, target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Open ' + (ind.name || 'this person') + ' in ChMS' }, 'Open in ChMS'));
+    }
+    return h('div', { class: 'actions' }, kids);
+  }
+
+  /* Asked once per entry per session, only when the leader opens a row that came without a phone. Quiet on failure. */
+  function fetchUpPhone(item, body) {
+    var id = item.entryId;
+    if (mock || upPhone(item) || Object.prototype.hasOwnProperty.call(S.upPhone, id)) return;
+    S.upPhone[id] = null;
+    api('/api/phone', { method: 'POST', body: { entryId: id } })
+      .then(function (res) {
+        var phone = res && typeof res.phone === 'string' && res.phone ? res.phone : null;
+        if (!phone) return;
+        S.upPhone[id] = phone;
+        // The row may have been redrawn (a Refresh) while this was on its way: update whichever copy is on screen.
+        var target = body.isConnected ? body : document.getElementById(body.id);
+        var old = target && target.querySelector('.actions');
+        if (old) target.replaceChild(upActions(item), old);
+      })
+      .catch(function () {});
+  }
+
+  function upRow(item) {
+    var id = item.entryId;
+    var dflt = typeof item.daysUntilDue === 'number' && item.daysUntilDue <= UP_OPEN_DAYS;
+    var open = Object.prototype.hasOwnProperty.call(S.up, id) ? S.up[id] : dflt;
+    var bodyId = 'up-body-' + String(id).replace(/[^A-Za-z0-9_-]/g, '_');
+    var name = (item.individual && item.individual.name) || 'Unnamed';
+    var body = h(
+      'div',
+      { class: 'up-body', id: bodyId, hidden: !open },
+      h('div', { class: 'meta' }, h('span', { class: 'chip' }, item.queueName || 'Queue'), h('span', { class: 'chip' }, statusWords(item.status))),
+      upActions(item)
+    );
+    // Opened and closed in place (no re-render), so keyboard focus stays on the row; S.up keeps it across a Refresh.
+    var btn = h(
+      'button',
+      {
+        class: 'up-toggle',
+        type: 'button',
+        'aria-expanded': open ? 'true' : 'false',
+        'aria-controls': bodyId,
+        onclick: function () {
+          var now = btn.getAttribute('aria-expanded') !== 'true';
+          btn.setAttribute('aria-expanded', now ? 'true' : 'false');
+          body.hidden = !now;
+          S.up[id] = now;
+          if (now) fetchUpPhone(item, body);
+        },
+      },
+      h('span', { class: 'up-name' }, name),
+      h('span', { class: 'up-when' }, upWhen(item.daysUntilDue)),
+      h('span', { class: 'fu-chevron', 'aria-hidden': 'true' })
+    );
+    return h('li', { class: 'up-row' }, btn, body);
   }
 
   function unassignedView() {

@@ -1,6 +1,6 @@
 // The heart of Holy Nudge: who is behind, who is waiting for a leader, and who gets told.
 // Pure functions. `now` is always passed in.
-import { HOUR_MS, createdToInstant, dueToDate, zonedDate } from './time';
+import { HOUR_MS, calendarDaysBetween, createdToInstant, dueToDate, zonedDate } from './time';
 import type { HolyNudgeConfig, Person, Queue, QueueEntry } from './types';
 
 /** NOT_STARTED, or (not DONE and the due calendar date is before today's date in `tz`). */
@@ -9,6 +9,51 @@ export function isBehind(entry: QueueEntry, now: Date, tz: string): boolean {
   if (entry.status === 'DONE') return false;
   if (entry.due === null) return false;
   return dueToDate(entry.due, tz) < zonedDate(now, tz);
+}
+
+/**
+ * Coming up: not DONE, NOT behind (so never Not Started), with a due date that is today or within the next
+ * `followUpDays` calendar days in the zone. Returns how many days away the due date is (0 = today), or null
+ * when the entry is not coming up. Shown quietly on "Mine" only; never counted and never a push
+ * (docs/DECISIONS.md, 28). A Not Started student with a future due date stays behind on purpose.
+ */
+export function daysUntilDueIfUpcoming(
+  entry: QueueEntry,
+  now: Date,
+  config: Pick<HolyNudgeConfig, 'timeZone' | 'followUpDays'>,
+): number | null {
+  const tz = config.timeZone;
+  if (entry.status === 'DONE' || entry.due === null || isBehind(entry, now, tz)) return null;
+  const days = calendarDaysBetween(zonedDate(now, tz), dueToDate(entry.due, tz));
+  return days >= 0 && days <= config.followUpDays ? days : null;
+}
+
+/** True when the entry is coming up (see daysUntilDueIfUpcoming). */
+export function isUpcoming(entry: QueueEntry, now: Date, config: Pick<HolyNudgeConfig, 'timeZone' | 'followUpDays'>): boolean {
+  return daysUntilDueIfUpcoming(entry, now, config) !== null;
+}
+
+/**
+ * One person's coming-up entries in the non-excluded queues, with days until due, soonest first, then by
+ * student name. `individualId` is the Lead id of the assignee (the viewer's own students only).
+ */
+export function upcomingFor(
+  queues: Queue[],
+  entries: QueueEntry[],
+  config: HolyNudgeConfig,
+  now: Date,
+  individualId: string,
+): { entry: QueueEntry; daysUntilDue: number }[] {
+  const ids = new Set(filterExcludedQueues(queues, config).map((q) => q.id));
+  const out: { entry: QueueEntry; daysUntilDue: number }[] = [];
+  for (const e of entries) {
+    if (!ids.has(e.queueId) || e.assignee?.id !== individualId) continue;
+    const d = daysUntilDueIfUpcoming(e, now, config);
+    if (d !== null) out.push({ entry: e, daysUntilDue: d });
+  }
+  return out.sort(
+    (a, b) => a.daysUntilDue - b.daysUntilDue || a.entry.individual.name.localeCompare(b.entry.individual.name) || a.entry.id.localeCompare(b.entry.id),
+  );
 }
 
 /**
