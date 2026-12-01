@@ -1415,7 +1415,7 @@
       'section',
       { class: 'up', 'aria-labelledby': 'up-title' },
       h('div', { class: 'up-head' }, h('h2', { id: 'up-title' }, 'Coming up this week'), h('span', { class: 'up-count' }, '(' + items.length + ')')),
-      h('p', { class: 'muted small up-sub' }, 'Not late, just coming due. A hello ahead of time is always a gift.'),
+      h('p', { class: 'muted small up-sub' }, 'Not late, just coming due. A good week to say hello.'),
       h('ul', { class: 'up-list' }, items.map(upRow))
     );
   }
