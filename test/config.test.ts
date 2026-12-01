@@ -22,9 +22,9 @@ describe('config', () => {
     expect(() => parseConfig({ ...ok, followUpDays: 1.5 })).toThrow(/followUpDays/);
     expect(() => parseConfig({ ...ok, firstTextHours: '72' })).toThrow(/firstTextHours/);
   });
-  it('audience: bundled value is staff, absent defaults to staff, anything else is rejected', () => {
+  it('audience: bundled value is everyone, absent defaults to staff, anything else is rejected', () => {
     const ok = loadConfig();
-    expect(ok.audience).toBe('staff');
+    expect(ok.audience).toBe('everyone'); // released to everyone 2026-12-01 (docs/DECISIONS.md, 25)
     const { audience: _a, ...rest } = ok;
     expect(parseConfig(rest).audience).toBe('staff');
     expect(parseConfig({ ...ok, audience: 'everyone' }).audience).toBe('everyone');
