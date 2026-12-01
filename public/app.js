@@ -1344,7 +1344,7 @@
       { id: 'mine', label: 'Mine', n: S.me.behind.length },
       { id: 'unassigned', label: 'Unassigned', n: a.unassigned.length },
       { id: 'followups', label: 'Follow-ups', n: null },
-      { id: 'team', label: 'Team', n: teamBadge() },
+      { id: 'team', label: 'Team', n: null }, // no count: the number of people without notifications read as a team size
     ];
     return h(
       'div',
@@ -1638,11 +1638,6 @@
 
   /* The Team tab's count: staff count people with a link and no notifications; coordinators (no
      leader list) keep the server's list of leaders in their queues without notifications. */
-  function teamBadge() {
-    var a = S.me.admin;
-    return Array.isArray(a.leaders) ? teamNotificationsOff(a.leaders).length : a.leadersWithoutNotifications.length;
-  }
-
   /* People with a working link who aren't tied to a Lead person, so once live they'd see no students. */
   function teamUnmatched(leaders) {
     return leaders.filter(function (l) { return l.hasLink && l.matched === false; });
