@@ -60,6 +60,8 @@ export async function readJson(request: Request): Promise<unknown> {
 export const RATE_LIMITS = {
   /** Every /api/me reads ChMS live; one leaked link must not drive unlimited reads. */
   me: { max: 30, windowMs: 5 * 60 * 1000 },
+  /** POST /api/phone: one phone for a coming-up row the leader opened. Each request reads Lead, as /api/me does. */
+  phone: { max: 20, windowMs: 5 * 60 * 1000 },
   'test-push': { max: 5, windowMs: 10 * 60 * 1000 },
   /** Staff minting or turning off links, adding leaders, and matching leaders to Lead people. */
   links: { max: 30, windowMs: 10 * 60 * 1000 },

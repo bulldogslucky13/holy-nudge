@@ -373,7 +373,7 @@ describe('GET /api/me before real data is connected (fixture)', () => {
       expect(body.behind).toEqual([]);
       expect(body.leader.isAdmin).toBe(false);
       expect('admin' in body).toBe(false);
-      expect(Object.keys(body).sort()).toEqual(['behind', 'generatedAt', 'leader', 'live']);
+      expect(Object.keys(body).sort()).toEqual(['behind', 'generatedAt', 'leader', 'live', 'upcoming']);
     }
     // Pre-launch callers do not make staff-style row creation happen either.
     expect(t.sqlite.prepare('SELECT COUNT(*) AS n FROM leaders').get()).toEqual({ n: 5 });

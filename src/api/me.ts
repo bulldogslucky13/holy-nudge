@@ -1,8 +1,9 @@
 // Builds the GET /api/me response (docs/ARCHITECTURE.md "JSON contract").
-import { computeNudges, queueIdsForKeys, type AdminResult } from '../core/behind';
+import { computeNudges, queueIdsForKeys, upcomingFor, type AdminResult } from '../core/behind';
+import { MAX_PHONE_LOOKUPS } from '../chms/pushpay';
 import { availableLeadPeople } from '../core/match';
 import { adminQueueUrl, entryUrl, individualUrl, isLive, leaderAccess, queueUrl } from '../core/config';
-import { HOUR_MS, createdToInstant, dueToDate, zonedDate } from '../core/time';
+import { HOUR_MS, calendarDaysBetween, createdToInstant, dueToDate, zonedDate } from '../core/time';
 import type { HolyNudgeConfig, Queue, QueueEntry, Status } from '../core/types';
 import { errorClassName } from '../core/errors';
 import type { LeaderRow, Store } from '../db';
@@ -21,6 +22,18 @@ export interface ItemJson {
   /** Name and phone only: email is never sent (the app does not show it). */
   individual: { name: string; phone: string | null };
 }
+
+/**
+ * One of the viewer's own students coming due (not late): not Done, not behind, due today or within
+ * `followUpDays` days. Shown quietly on "Mine"; never counted and never a push (docs/DECISIONS.md, 28).
+ */
+export interface UpcomingItemJson extends Omit<ItemJson, 'daysOverdue'> {
+  /** Calendar days until the due date in the configured zone: 0 = today. */
+  daysUntilDue: number;
+}
+
+/** Coming-up rows due within this many days start open in the app, and get their phone with the page. */
+export const UPCOMING_OPEN_DAYS = 3;
 
 export interface UnassignedItemJson extends ItemJson {
   /** Whole hours since `created` (0 for a date-only `created` of today). */
@@ -69,6 +82,11 @@ export interface MeJson {
    */
   live: boolean;
   behind: ItemJson[];
+  /**
+   * The viewer's own students coming due (see UpcomingItemJson), soonest first, then by name. Own students
+   * only, never anyone else's (also for staff and coordinators); empty for anyone who gets an empty `behind`.
+   */
+  upcoming: UpcomingItemJson[];
   admin?: {
     /** Every unassigned, not-Done student in the admin's queues, longest waiting first. */
     unassigned: UnassignedItemJson[];
@@ -86,12 +104,6 @@ export interface MeJson {
     leadPeople?: LeadPersonJson[];
   };
   generatedAt: string;
-}
-
-const DAY_MS = 24 * HOUR_MS;
-
-function daysBetween(from: string, to: string): number {
-  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS);
 }
 
 export function personalLink(baseUrl: string, token: string): string {
@@ -167,6 +179,7 @@ export function buildMe({ config, snapshot, leader, leaders, now }: BuildMeInput
       leader: { name: leader.name, isAdmin: false, notificationsOn: leader.subscriptionCount > 0 },
       live: false,
       behind: [],
+      upcoming: [],
       generatedAt,
     };
   }
@@ -176,7 +189,7 @@ export function buildMe({ config, snapshot, leader, leaders, now }: BuildMeInput
 
   const item = (e: QueueEntry): ItemJson => {
     const due = e.due === null ? null : dueToDate(e.due, tz);
-    const overdue = due !== null && due < today ? daysBetween(due, today) : null;
+    const overdue = due !== null && due < today ? calendarDaysBetween(due, today) : null;
     return {
       entryId: e.id,
       queueId: e.queueId,
@@ -203,6 +216,12 @@ export function buildMe({ config, snapshot, leader, leaders, now }: BuildMeInput
     leader: { name: leader.name, isAdmin: adminView !== undefined, notificationsOn: leader.subscriptionCount > 0 },
     live: isLive(config),
     behind: (mine?.behind ?? []).map(item).sort(byUrgency),
+    upcoming: leader.chmsIndividualId
+      ? upcomingFor(snapshot.queues, snapshot.entries, config, now, leader.chmsIndividualId).map(({ entry, daysUntilDue }) => {
+          const { daysOverdue: _unused, ...rest } = item(entry);
+          return { ...rest, daysUntilDue };
+        })
+      : [],
     generatedAt,
   };
 
@@ -286,33 +305,44 @@ export async function resolveMe({ store, config, leader, now, loadSnapshot, load
     leaders = await store.listLeaders();
   }
   const me = buildMe({ config, snapshot, leader, leaders, now });
-  if (loadPhones && me.behind.length > 0) await addOwnPhones(me, snapshot, loadPhones);
+  if (loadPhones && (me.behind.length > 0 || me.upcoming.length > 0)) await addOwnPhones(me, snapshot, loadPhones);
   return { ok: true, me };
 }
 
 /**
- * Fill in phone numbers on the viewer's own list (`behind`) only, where the snapshot has none (Lead
- * sends no phones with queue rows). Whole-queue items are never touched, even for the same student.
- * A failed lookup leaves the card without a phone; it never fails the page.
+ * Fill in phone numbers on the viewer's own list only, where the snapshot has none (Lead sends no phones
+ * with queue rows): first the `behind` students in the order shown, then the coming-up students whose rows
+ * start open (due within UPCOMING_OPEN_DAYS), soonest first, all within one cap of MAX_PHONE_LOOKUPS per page
+ * view. Coming-up students due later get no lookup here (the app asks POST /api/phone when one is opened).
+ * Whole-queue items are never touched, even for the same student. A failed lookup leaves the card without
+ * a phone; it never fails the page.
  */
 async function addOwnPhones(me: MeJson, snapshot: Snapshot, loadPhones: (ids: string[]) => Promise<Map<string, string>>): Promise<void> {
   const entryById = new Map(snapshot.entries.map((e) => [e.id, e]));
-  const individualOf = new Map<ItemJson, string>();
-  for (const item of me.behind) {
+  const individualOf = new Map<object, string>();
+  const wanted: string[] = [];
+  const consider = (item: ItemJson | UpcomingItemJson) => {
     const e = entryById.get(item.entryId);
-    if (e && e.status !== 'DONE' && !item.individual.phone) individualOf.set(item, e.individual.id);
-  }
-  if (individualOf.size === 0) return;
+    if (!e || e.status === 'DONE' || item.individual.phone) return;
+    individualOf.set(item, e.individual.id);
+    if (!wanted.includes(e.individual.id)) wanted.push(e.individual.id);
+  };
+  me.behind.forEach(consider);
+  me.upcoming.filter((u) => u.daysUntilDue <= UPCOMING_OPEN_DAYS).forEach(consider);
+  if (wanted.length === 0) return;
   let phones: Map<string, string>;
   try {
-    phones = await loadPhones([...new Set(individualOf.values())]);
+    // Behind first, then the open coming-up rows: whatever falls past the cap gets no lookup at all.
+    phones = await loadPhones(wanted.slice(0, MAX_PHONE_LOOKUPS));
   } catch {
     return;
   }
   // New objects, so nothing shared with whole-queue items can pick up the number.
-  me.behind = me.behind.map((item) => {
+  const withPhone = <T extends ItemJson | UpcomingItemJson>(item: T): T => {
     const id = individualOf.get(item);
     const phone = id === undefined ? undefined : phones.get(id);
     return phone ? { ...item, individual: { name: item.individual.name, phone } } : item;
-  });
+  };
+  me.behind = me.behind.map(withPhone);
+  me.upcoming = me.upcoming.map(withPhone);
 }

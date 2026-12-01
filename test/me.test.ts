@@ -52,6 +52,7 @@ describe('GET /api/me response', () => {
           individual: { name: 'Sam', phone: null },
         },
       ],
+      upcoming: [],
       generatedAt: '2026-01-15T14:00:00Z',
     });
     // Student email never leaves the server, even though the data source has it.

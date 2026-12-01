@@ -145,6 +145,11 @@ Each entry says what was decided, why, and where it is enforced. No real people'
 - **Why:** Staff wanted to see which queues have a backlog and reach out to that queue's coordinator. "Behind" was the wrong word for a student who is not late.
 - **Where:** `followUpsView` in `public/app.js`; `admin.queues` in `src/api/me.ts` (the non-excluded queues in the viewer's scope, in Lead's order); `test/me.test.ts`. Who is on the list and who sees it are unchanged (9 to 13). Decided 2026-11-24.
 
+### 28. Mine shows students coming due this week, quietly
+- **Decision:** Below a leader's own list (or below "You're all caught up"), Mine shows "Coming up this week": their own students who are In Process or Waiting, not Done, and due today or within the follow-up window (`followUpDays`, 7 days). They are not late, so they are a quiet list of rows, not overdue cards; they are never counted (not in the Mine count, the greeting line or a push) and never trigger a push. Rows due within 3 days start open; later ones start closed and remember a hand open or close for the session. Phones for these follow 24 (own students only): looked up with the page for the open rows, after the behind students and within the same cap of 25, and on demand (`POST /api/phone`, one student, own and not Done only) for a row the leader opens. A Not Started student with a future due date stays on the main list on purpose: nobody has contacted them yet. Staff and coordinators see only their own coming-up students here; whole-queue views are unchanged. Decided 2026-12-01.
+- **Why:** A leader with students due today saw "You're all caught up" and nothing else. Seeing what is coming lets them reach out in good time, without turning a student who is not late into a nag (see 7).
+- **Where:** `daysUntilDueIfUpcoming`, `upcomingFor` in `src/core/behind.ts`; `upcoming` and `addOwnPhones` in `src/api/me.ts`; `src/api/phone.ts`, `functions/api/phone.ts`; `comingUpSection` in `public/app.js`; `test/upcoming.test.ts`, `test/phone.test.ts`.
+
 ## Operations
 
 ### 23. No branch preview deployments
