@@ -26,9 +26,10 @@ describe('isLive', () => {
     expect(isLive({ dataSource: 'fixture' })).toBe(false);
     expect(isLive({ dataSource: 'pushpay' })).toBe(true);
     expect(isLive(fixtureCfg)).toBe(false);
-    // The bundled config: real data is on, for staff only. Opening it to everyone is a deliberate change
-    // to config/holy-nudge.config.json and to this line (docs/DECISIONS.md, 25).
-    expect({ dataSource: shipped.dataSource, audience: shipped.audience }).toEqual({ dataSource: 'pushpay', audience: 'staff' });
+    // The bundled config: real data is on, for everyone (released 2026-12-01 after a week with staff only).
+    // Going back to staff only is a deliberate change to config/holy-nudge.config.json and to this line
+    // (docs/DECISIONS.md, 25).
+    expect({ dataSource: shipped.dataSource, audience: shipped.audience }).toEqual({ dataSource: 'pushpay', audience: 'everyone' });
   });
 });
 

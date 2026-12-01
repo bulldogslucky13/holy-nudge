@@ -9,7 +9,7 @@
   "followUpDays": 7,
   "firstTextHours": 72,
   "dataSource": "pushpay",
-  "audience": "staff",
+  "audience": "everyone",
   "chmsBaseUrl": "https://wildwood.ccbchurch.com",
   "queueUrlTemplate": "{chmsBaseUrl}/step_individuals.php?ax=my&step_id={queueId}"
 }
