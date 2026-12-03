@@ -1,4 +1,5 @@
 // Builds the GET /api/me response (docs/ARCHITECTURE.md "JSON contract").
+import { isReconnectNeeded } from '../chms/tokens';
 import { computeNudges, queueIdsForKeys, upcomingFor, type AdminResult } from '../core/behind';
 import { MAX_PHONE_LOOKUPS } from '../chms/pushpay';
 import { availableLeadPeople } from '../core/match';
@@ -275,7 +276,8 @@ export interface ResolveMeInput {
   loadPhones?: (individualIds: string[]) => Promise<Map<string, string>>;
 }
 
-export type ResolveMeResult = { ok: true; me: MeJson } | { ok: false; errorName: string };
+/** `reconnectNeeded`: the Pushpay connection is lost (isReconnectNeeded), not a passing failure. */
+export type ResolveMeResult = { ok: true; me: MeJson } | { ok: false; errorName: string; reconnectNeeded: boolean };
 
 /** The whole GET /api/me after authentication and rate limiting: load what is needed, then build the response. */
 export async function resolveMe({ store, config, leader, now, loadSnapshot, loadPhones }: ResolveMeInput): Promise<ResolveMeResult> {
@@ -287,7 +289,7 @@ export async function resolveMe({ store, config, leader, now, loadSnapshot, load
   try {
     snapshot = await loadSnapshot();
   } catch (err) {
-    return { ok: false, errorName: errorClassName(err) };
+    return { ok: false, errorName: errorClassName(err), reconnectNeeded: isReconnectNeeded(err) };
   }
 
   let leaders = [leader];

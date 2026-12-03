@@ -83,7 +83,7 @@ describe('resolvePhone', () => {
 
   it('a data-source failure is reported by class name only', async () => {
     const r = await resolvePhone({ config: live, leader: row(), entryId: 'E1', loadSnapshot: async () => { throw new TypeError('secret detail'); }, loadPhone: async () => 'x' });
-    expect(r).toEqual({ ok: false, error: 'chms_unavailable', errorName: 'TypeError' });
+    expect(r).toEqual({ ok: false, error: 'chms_unavailable', errorName: 'TypeError', reconnectNeeded: false });
   });
 });
 

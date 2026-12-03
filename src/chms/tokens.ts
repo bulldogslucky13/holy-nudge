@@ -33,9 +33,13 @@
 // check see the same bytes. Ordering is unchanged: the new refresh token is in D1 before the new
 // access token is returned to anyone.
 //
+// Every refresh attempt is recorded in oauth_refresh_log (migrations/0006): a 'started' row before the
+// request, updated with the outcome after. A row left at 'started' is window (b) or (a)-after-sending.
+//
 // Never log token values.
 import { ChmsNotConfiguredError, OAuthTokenError, refreshGrant, type OAuthEnv, type TokenResponse } from './oauth';
 import { importTokenKey, isValidTokenKey, openToken, sealToken, TokenDecryptError } from './tokenbox';
+import { errorClassName } from '../core/errors';
 
 /** Refresh when the cached access token has less than this left. */
 export const REFRESH_MARGIN_MS = 5 * 60 * 1000;
@@ -75,6 +79,21 @@ export class TokenPersistError extends Error {
   override name = 'TokenPersistError';
 }
 
+/**
+ * The connection is lost and someone must re-approve (ReauthorizationRequired, any reason) or it probably is
+ * (TokenPersistError: Pushpay rotated, we could not save the new token). Leaders are told "reconnecting" and
+ * the owner is alerted for these; anything else is an ordinary, temporary failure.
+ */
+export function isReconnectNeeded(err: unknown): boolean {
+  return err instanceof ReauthorizationRequired || err instanceof TokenPersistError;
+}
+
+/** Who asked for a refresh, as recorded in oauth_refresh_log. */
+export type RefreshSource = 'pages' | 'cron';
+
+/** Rows kept in oauth_refresh_log (newest first); older ones are pruned after each attempt. */
+export const REFRESH_LOG_KEEP = 100;
+
 /** Another job held the refresh lock for longer than we were willing to wait. */
 export class TokenLockTimeout extends Error {
   override name = 'TokenLockTimeout';
@@ -99,6 +118,14 @@ export interface TokenOptions {
   ownerId?: string;
   /** Diagnostic sink (never receives token values). Default console.error. */
   log?: (message: string) => void;
+  /** Who is refreshing, recorded in oauth_refresh_log. Default 'unknown'. */
+  source?: RefreshSource;
+  /**
+   * Called once, synchronously, by the call whose refresh got invalid_grant AND set needs_reauth_at (the moment
+   * the connection is found lost), never by later calls that only see the flag. For an immediate owner alert:
+   * it must not block; anything it throws is swallowed.
+   */
+  onReauthFlagged?: () => void;
 }
 
 /** As stored: refresh_token and access_token are ciphertext ("v1...."). */
@@ -227,23 +254,45 @@ async function refreshUnderLock(
     throw new ReauthorizationRequired('undecryptable');
   }
 
+  // Recorded before the request goes out, so a row left at 'started' means the reply was never handled.
+  const attempt = await startRefreshLog(db, opts.source ?? 'unknown', clock());
+  const finish = (outcome: string, status: number | null, persist: RefreshPersist | null) =>
+    finishRefreshLog(db, attempt, clock(), outcome, status, persist);
+
   let tokens: TokenResponse;
   try {
     tokens = await refreshGrant(env, spent, { fetch: opts.fetch, timeoutMs: REFRESH_TIMEOUT_MS });
   } catch (e) {
-    if (!(e instanceof OAuthTokenError)) throw e;
+    if (!(e instanceof OAuthTokenError)) {
+      await finish('error', null, null);
+      throw e;
+    }
     if (e.code === 'invalid_grant') {
       // Flag, do not delete: a late holder (window d) may still write a valid rotation.
-      const flagged = await db
-        .prepare('UPDATE oauth_tokens SET needs_reauth_at = ? WHERE id = 1 AND refresh_token = ?')
-        .bind(clock(), spentStored)
-        .run();
+      let flagged: D1Result;
+      try {
+        flagged = await db
+          .prepare('UPDATE oauth_tokens SET needs_reauth_at = ? WHERE id = 1 AND refresh_token = ?')
+          .bind(clock(), spentStored)
+          .run();
+      } catch (dbErr) {
+        await finish('invalid_grant', e.status || null, 'failed');
+        throw dbErr;
+      }
       if (flagged.meta.changes === 1) {
+        await finish('invalid_grant', e.status || null, 'flagged');
         log('oauth: refresh returned invalid_grant; Master Admin re-approval required');
+        try {
+          opts.onReauthFlagged?.();
+        } catch (hookErr) {
+          log(`oauth: reconnect alert could not be started (${errorClassName(hookErr)})`);
+        }
         throw new ReauthorizationRequired('invalid_grant');
       }
+      await finish('invalid_grant', e.status || null, 'superseded');
       return RETRY; // the stored token changed under us (re-approval or a late write): re-read
     }
+    await finish(e.code, e.status || null, null);
     log(`oauth: refresh failed (${e.code}, HTTP ${e.status || 'n/a'})`);
     throw new TokenRefreshError(e);
   }
@@ -253,8 +302,57 @@ async function refreshUnderLock(
   const next = tokens.refresh_token ?? spent;
   if (!tokens.refresh_token) log('oauth: refresh response had no refresh_token; keeping the stored one');
   const expiresAt = clock() + tokens.expires_in * 1000;
-  const outcome = await persistRotated(db, key, spentStored, next, tokens, expiresAt, clock, sleep, log);
+  let outcome: 'saved' | 'superseded';
+  try {
+    outcome = await persistRotated(db, key, spentStored, next, tokens, expiresAt, clock, sleep, log);
+  } catch (e) {
+    await finish('ok', null, 'failed');
+    throw e;
+  }
+  await finish('ok', null, outcome);
   return outcome === 'saved' ? tokens.access_token : RETRY;
+}
+
+/* ------------------------------------------------------------------ refresh attempt record (oauth_refresh_log) */
+// Outcome only: never a token, client id, error message or anything about a person. Recording must never break
+// or block a refresh: every failure here is swallowed and reported with a fixed console line (class name only).
+
+type RefreshPersist = 'saved' | 'superseded' | 'failed' | 'flagged';
+
+/** Insert the 'started' row; its id, or null if it could not be written. */
+async function startRefreshLog(db: D1Database, source: string, at: number): Promise<number | null> {
+  try {
+    const r = await db
+      .prepare("INSERT INTO oauth_refresh_log (started_at, source, outcome) VALUES (?, ?, 'started')")
+      .bind(at, source)
+      .run();
+    const id = Number(r.meta.last_row_id);
+    return Number.isInteger(id) && id > 0 ? id : null;
+  } catch (e) {
+    console.warn(`oauth: could not record refresh attempt (${errorClassName(e)})`);
+    return null;
+  }
+}
+
+/** Record how the attempt ended, then keep only the newest REFRESH_LOG_KEEP rows. */
+async function finishRefreshLog(
+  db: D1Database,
+  id: number | null,
+  at: number,
+  outcome: string,
+  httpStatus: number | null,
+  persist: RefreshPersist | null,
+): Promise<void> {
+  if (id === null) return;
+  try {
+    await db
+      .prepare('UPDATE oauth_refresh_log SET finished_at = ?, outcome = ?, http_status = ?, persist = ? WHERE id = ?')
+      .bind(at, outcome, httpStatus, persist, id)
+      .run();
+    await db.prepare('DELETE FROM oauth_refresh_log WHERE id <= ?').bind(id - REFRESH_LOG_KEEP).run();
+  } catch (e) {
+    console.warn(`oauth: could not record refresh outcome (${errorClassName(e)})`);
+  }
 }
 
 /** CAS write of the rotated pair, with retries. Returns 'superseded' if a re-approval replaced the token meanwhile. */

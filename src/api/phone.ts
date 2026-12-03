@@ -1,5 +1,6 @@
 // POST /api/phone { entryId }: the phone number of ONE of the viewer's own students, for a coming-up row the
 // leader opened in the app (docs/DECISIONS.md, 24 and 28). Returns { phone } and nothing else about the person.
+import { isReconnectNeeded } from '../chms/tokens';
 import { filterExcludedQueues } from '../core/behind';
 import { isLive, leaderAccess } from '../core/config';
 import { errorClassName } from '../core/errors';
@@ -22,7 +23,10 @@ export interface ResolvePhoneInput {
  * `not_found` covers every refusal alike (unknown entry, someone else's student, Done, a row that may not see
  * data, sample data, a malformed id), so the answer never says whether an entry exists or whose it is.
  */
-export type ResolvePhoneResult = { ok: true; phone: string | null } | { ok: false; error: 'not_found' } | { ok: false; error: 'chms_unavailable'; errorName: string };
+export type ResolvePhoneResult =
+  | { ok: true; phone: string | null }
+  | { ok: false; error: 'not_found' }
+  | { ok: false; error: 'chms_unavailable'; errorName: string; reconnectNeeded: boolean };
 
 const ENTRY_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const NOT_FOUND = { ok: false, error: 'not_found' } as const;
@@ -44,7 +48,7 @@ export async function resolvePhone({ config, leader, entryId, loadSnapshot, load
   try {
     snapshot = await loadSnapshot();
   } catch (err) {
-    return { ok: false, error: 'chms_unavailable', errorName: errorClassName(err) };
+    return { ok: false, error: 'chms_unavailable', errorName: errorClassName(err), reconnectNeeded: isReconnectNeeded(err) };
   }
   const active = new Set(filterExcludedQueues(snapshot.queues, config).map((q) => q.id));
   const e = snapshot.entries.find((x) => x.id === entryId);

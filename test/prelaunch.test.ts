@@ -157,7 +157,7 @@ describe('/api/me while not live', () => {
         throw new TypeError('secret upstream text');
       },
     });
-    expect(r).toEqual({ ok: false, errorName: 'TypeError' });
+    expect(r).toEqual({ ok: false, errorName: 'TypeError', reconnectNeeded: false });
   });
 });
 

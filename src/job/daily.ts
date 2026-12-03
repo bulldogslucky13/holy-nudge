@@ -2,15 +2,15 @@
 // morning (something new or overdue) -> one push per person -> record the run.
 import { ChmsNotConfiguredError } from '../chms/oauth';
 import { IncompleteDataError } from '../chms/pushpay';
-import { ReauthorizationRequired, TokenPersistError } from '../chms/tokens';
+import { isReconnectNeeded } from '../chms/tokens';
 import { computeNudges, FIRST_RUN_LOOKBACK_MS, isNewSinceLastRun, isOverdue, isPastFirstText, ownTriggered, summaryTriggered, type RunWindow } from '../core/behind';
 import { isLive, leaderAccess } from '../core/config';
 import { HOUR_MS } from '../core/time';
 import { errorClassName } from '../core/errors';
 import type { DataSource, HolyNudgeConfig } from '../core/types';
 import type { JobRunSummary, Store } from '../db';
-import { addCounts, deliverToLeader, emptyCounts, type DeliveryCounts } from '../push/deliver';
-import { adminPayload, alertPayload, combinedPayload, leaderPayload, type AlertReason } from '../push/payload';
+import { addCounts, alertOwners, deliverToLeader, emptyCounts, type DeliveryCounts } from '../push/deliver';
+import { adminPayload, combinedPayload, leaderPayload, type AlertReason } from '../push/payload';
 import type { PushSender } from '../push/sender';
 import { adminCounts, coordinatorScopes, globalAdminView, loadSnapshot, peopleSeen, syncLeaders, type Snapshot } from './load';
 
@@ -238,15 +238,9 @@ function triggerCounts(view: ReturnType<typeof globalAdminView>, w: RunWindow, c
 /** Map a failure to the owner alert it deserves. Re-approval gets its own message. */
 export function alertReason(stage: 'datasource' | 'job', err: unknown): AlertReason {
   // A lost connection needs the same fix wherever it surfaces.
-  if (err instanceof ReauthorizationRequired || err instanceof TokenPersistError) return 'reauth';
+  if (isReconnectNeeded(err)) return 'reauth';
   if (stage === 'job') return 'job';
   if (err instanceof ChmsNotConfiguredError) return 'not_configured';
   if (err instanceof IncompleteDataError) return 'incomplete';
   return 'datasource'; // ChmsApiError, ChmsDataError, TokenRefreshError, EmptyProcessError, anything else
-}
-
-async function alertOwners(store: Store, sender: PushSender, reason: AlertReason, now: Date): Promise<void> {
-  for (const row of await store.listLeaders()) {
-    if (row.isOwner) await deliverToLeader(store, sender, row.id, alertPayload(reason), now);
-  }
 }
