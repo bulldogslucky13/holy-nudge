@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   getAccessToken,
   LOCK_TTL_MS,
+  REFRESH_LOG_KEEP,
   REFRESH_MARGIN_MS,
   ReauthorizationRequired,
   saveAuthorizedTokens,
@@ -101,7 +102,7 @@ async function row(): Promise<Record<string, unknown>> {
 }
 
 beforeEach(async () => {
-  t = await createTestD1('migrations/0002_oauth.sql');
+  t = await createTestD1('migrations/0002_oauth.sql', 'migrations/0006_oauth_refresh_log.sql');
   server = tokenServer();
   clockMs = NOW;
   logs = [];
@@ -364,5 +365,132 @@ describe('encryption at rest (TOKEN_ENC_KEY)', () => {
     const plain = await getAccessToken(t.db, env, NOW, opts()).catch((e) => e);
     expect(plain).toBeInstanceOf(ReauthorizationRequired);
     expect(server.calls).toHaveLength(0);
+  });
+});
+
+describe('refresh attempt record (oauth_refresh_log)', () => {
+  const logRows = () =>
+    t.sqlite.prepare('SELECT * FROM oauth_refresh_log ORDER BY id').all() as Record<string, unknown>[];
+  let warned: string[];
+  beforeEach(() => {
+    warned = [];
+    vi.spyOn(console, 'warn').mockImplementation((m: string) => { warned.push(String(m)); });
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("writes 'started' before the request goes out, then ok / saved", async () => {
+    await seed({ access_expires_at: NOW - 1 });
+    let open!: () => void;
+    server.gate = new Promise((r) => (open = r));
+    const pending = getAccessToken(t.db, env, NOW, opts({ source: 'pages' }));
+    while (server.calls.length === 0) await new Promise((r) => setTimeout(r, 0));
+    // Request sent, reply not handled yet: exactly what a lost reply would leave behind.
+    expect(logRows()).toEqual([
+      { id: 1, started_at: NOW, finished_at: null, source: 'pages', outcome: 'started', http_status: null, persist: null },
+    ]);
+    open();
+    expect(await pending).toBe('access-secret-1');
+    expect(logRows()).toEqual([
+      { id: 1, started_at: NOW, finished_at: NOW, source: 'pages', outcome: 'ok', http_status: null, persist: 'saved' },
+    ]);
+    expect(warned).toEqual([]);
+  });
+
+  it('records invalid_grant with its HTTP status and that this attempt set the flag', async () => {
+    await seed({ refresh_token: 'refresh-secret-revoked', access_expires_at: NOW - 1 });
+    await expect(getAccessToken(t.db, env, NOW, opts({ source: 'cron' }))).rejects.toBeInstanceOf(ReauthorizationRequired);
+    expect(logRows()).toMatchObject([{ source: 'cron', outcome: 'invalid_grant', http_status: 401, persist: 'flagged', finished_at: NOW }]);
+    // Later calls see the flag and send nothing, so they add no row.
+    await expect(getAccessToken(t.db, env, NOW, opts())).rejects.toBeInstanceOf(ReauthorizationRequired);
+    expect(logRows()).toHaveLength(1);
+  });
+
+  it('records a timeout (no HTTP status) and other token endpoint errors by code', async () => {
+    await seed({ access_expires_at: NOW - 1 });
+    server.override = () => {
+      throw new DOMException('timed out', 'TimeoutError');
+    };
+    await expect(getAccessToken(t.db, env, NOW, opts({ source: 'pages' }))).rejects.toBeInstanceOf(TokenRefreshError);
+    server.override = () => new Response('oops', { status: 503 });
+    await expect(getAccessToken(t.db, env, NOW, opts({ source: 'pages' }))).rejects.toBeInstanceOf(TokenRefreshError);
+    expect(logRows()).toMatchObject([
+      { outcome: 'timeout', http_status: null, persist: null },
+      { outcome: 'http_error', http_status: 503, persist: null },
+    ]);
+  });
+
+  it('records a refresh whose rotated token could not be saved as ok / failed', async () => {
+    await seed({ access_expires_at: NOW - 1 });
+    t.failWhen = (sql) => (sql.includes('UPDATE oauth_tokens SET refresh_token') ? new Error('D1 down') : null);
+    await expect(getAccessToken(t.db, env, NOW, opts())).rejects.toBeInstanceOf(TokenPersistError);
+    expect(logRows()).toMatchObject([{ source: 'unknown', outcome: 'ok', persist: 'failed' }]);
+  });
+
+  it('never stores a token, client id or secret', async () => {
+    await seed({ access_expires_at: NOW - 1 });
+    await getAccessToken(t.db, env, NOW, opts({ source: 'pages' }));
+    const dump = JSON.stringify(logRows());
+    expect(dump).not.toMatch(/secret|client|v1\./);
+  });
+
+  it('a failure writing the record never breaks or changes the refresh', async () => {
+    await seed({ access_expires_at: NOW - 1 });
+    t.failWhen = (sql) => (sql.includes('oauth_refresh_log') ? new Error('no such table: oauth_refresh_log') : null);
+    expect(await getAccessToken(t.db, env, NOW, opts({ source: 'pages' }))).toBe('access-secret-1');
+    expect(await row()).toMatchObject({ refresh_token: 'refresh-secret-1', lock_owner: null });
+    expect(warned).toEqual(['oauth: could not record refresh attempt (Error)']);
+
+    // The start row is written but the outcome cannot be: the refresh is still fine.
+    clockMs += 3 * 60 * 60 * 1000;
+    t.failWhen = (sql) => (sql.startsWith('UPDATE oauth_refresh_log') ? new Error('D1 down') : null);
+    expect(await getAccessToken(t.db, env, clockMs, opts())).toBe('access-secret-2');
+    expect(warned[1]).toBe('oauth: could not record refresh outcome (Error)');
+    expect(logRows()).toMatchObject([{ outcome: 'started' }]);
+  });
+
+  it('works on a database without the table (migration not yet applied)', async () => {
+    t = await createTestD1('migrations/0002_oauth.sql');
+    await seed({ access_expires_at: NOW - 1 });
+    expect(await getAccessToken(t.db, env, NOW, opts())).toBe('access-secret-1');
+    expect(warned).toEqual(['oauth: could not record refresh attempt (Error)']);
+  });
+
+  it(`keeps only the newest ${REFRESH_LOG_KEEP} rows`, async () => {
+    const ins = t.sqlite.prepare("INSERT INTO oauth_refresh_log (started_at, finished_at, source, outcome) VALUES (?, ?, 'cron', 'ok')");
+    for (let i = 0; i < REFRESH_LOG_KEEP + 20; i++) ins.run(i, i);
+    await seed({ access_expires_at: NOW - 1 });
+    await getAccessToken(t.db, env, NOW, opts({ source: 'pages' }));
+    const rows = logRows();
+    expect(rows).toHaveLength(REFRESH_LOG_KEEP);
+    expect(rows.at(-1)).toMatchObject({ id: REFRESH_LOG_KEEP + 21, source: 'pages', outcome: 'ok' });
+    expect(rows[0]!.id).toBe(22);
+  });
+});
+
+describe('onReauthFlagged (the moment the connection is found lost)', () => {
+  it('is called once, by the request that sets the flag, and not by later failing requests', async () => {
+    await seed({ refresh_token: 'refresh-secret-revoked', access_expires_at: NOW - 1 });
+    let calls = 0;
+    const hook = { onReauthFlagged: () => void calls++ };
+    await expect(getAccessToken(t.db, env, NOW, opts(hook))).rejects.toBeInstanceOf(ReauthorizationRequired);
+    expect(calls).toBe(1);
+    await expect(getAccessToken(t.db, env, NOW, opts(hook))).rejects.toBeInstanceOf(ReauthorizationRequired);
+    await expect(getAccessToken(t.db, env, NOW, opts(hook))).rejects.toBeInstanceOf(ReauthorizationRequired);
+    expect(calls).toBe(1);
+  });
+
+  it('is not called for a passing failure or when the token changed meanwhile', async () => {
+    await seed({ access_expires_at: NOW - 1 });
+    let calls = 0;
+    server.override = () => new Response('oops', { status: 500 });
+    await expect(getAccessToken(t.db, env, NOW, opts({ onReauthFlagged: () => void calls++ }))).rejects.toBeInstanceOf(TokenRefreshError);
+    expect(calls).toBe(0);
+  });
+
+  it('a hook that throws does not change the error the caller sees', async () => {
+    await seed({ refresh_token: 'refresh-secret-revoked', access_expires_at: NOW - 1 });
+    const err = await getAccessToken(t.db, env, NOW, opts({ onReauthFlagged: () => { throw new TypeError('boom'); } })).catch((e) => e);
+    expect(err).toBeInstanceOf(ReauthorizationRequired);
+    expect(logs).toContain('oauth: reconnect alert could not be started (TypeError)');
   });
 });

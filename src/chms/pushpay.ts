@@ -7,7 +7,7 @@
 // Logs carry ids and counts only: never names, phones, emails or tokens.
 import type { DataSource, Person, Queue, QueueEntry, Status } from '../core/types';
 import { ACCEPT_V2, apiHost, type OAuthEnv } from './oauth';
-import { getAccessToken } from './tokens';
+import { getAccessToken, type TokenOptions } from './tokens';
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -758,18 +758,22 @@ function explain(status: number): string {
   }
 }
 
+/** What the caller tells the token code: who it is (for oauth_refresh_log) and how to raise the alarm. */
+export type RefreshHooks = Pick<TokenOptions, 'source' | 'onReauthFlagged'>;
+
 /**
  * Factory for the backend's data-source switch. Tokens come from D1 via getAccessToken,
  * which refreshes under the lock when needed.
  */
 export function createPushpayDataSource(
   env: Pick<OAuthEnv, 'DB' | 'CHMS_CLIENT_ID' | 'CHMS_CLIENT_SECRET' | 'CHMS_API_HOST' | 'TOKEN_ENC_KEY'>,
-  options: Omit<Partial<PushpayOptions>, 'apiHost' | 'accessToken'> = {},
+  options: Omit<Partial<PushpayOptions>, 'apiHost' | 'accessToken'> & { tokens?: RefreshHooks } = {},
 ): PushpayDataSource {
+  const { tokens, ...rest } = options;
   return new PushpayDataSource({
-    ...options,
+    ...rest,
     apiHost: apiHost(env),
     accessToken: (rejected) =>
-      getAccessToken(env.DB, env, Date.now(), { fetch: options.fetch, rejectedAccessToken: rejected }),
+      getAccessToken(env.DB, env, Date.now(), { fetch: options.fetch, rejectedAccessToken: rejected, ...tokens }),
   });
 }

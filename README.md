@@ -41,7 +41,7 @@ curl -X POST 'http://localhost:8787/run?force=1' -H "X-Job-Trigger-Key: <JOB_TRI
 npm test && npm run typecheck
 ```
 
-Open the printed `http://localhost:8788/l/<token>` link (printed once; run `add-leader` again with `--new-link` for another). Push needs real Google Chrome (or Safari/Firefox); Playwright's bundled Chromium cannot subscribe. On localhost, `?mock=leader` or `?mock=admin` shows the views with built-in sample data and no API. Before-launch (non-staff) previews: `?mock=prelaunch` (starts at onboarding; add `&fake=1` to click through to the finished screen), `?mock=prelaunch-off` (notifications not on: the "finish setting up" screen) and `?mock=prelaunch-done` (the "you're all set" screen). `?mock=admin-sample` shows staff with the "sample data" note, `?mock=manager` a queue coordinator who is not staff. With either, `&tab=team` opens the Team tab and `&match=17` opens the Lead chooser on a leader who is not matched yet (`&match=11` on one who is). `&sim=ios-safari`, `&sim=denied` etc. still override the device situation.
+Open the printed `http://localhost:8788/l/<token>` link (printed once; run `add-leader` again with `--new-link` for another). Push needs real Google Chrome (or Safari/Firefox); Playwright's bundled Chromium cannot subscribe. On localhost, `?mock=leader` or `?mock=admin` shows the views with built-in sample data and no API. Before-launch (non-staff) previews: `?mock=prelaunch` (starts at onboarding; add `&fake=1` to click through to the finished screen), `?mock=prelaunch-off` (notifications not on: the "finish setting up" screen) and `?mock=prelaunch-done` (the "you're all set" screen). `?mock=reconnect` shows the "We're reconnecting to the church system" screen (the server's 503 `reconnect_needed`). `?mock=admin-sample` shows staff with the "sample data" note, `?mock=manager` a queue coordinator who is not staff. With either, `&tab=team` opens the Team tab and `&match=17` opens the Lead chooser on a leader who is not matched yet (`&match=11` on one who is). `&sim=ios-safari`, `&sim=denied` etc. still override the device situation.
 
 ## Deploy
 
@@ -88,7 +88,15 @@ Until step 4 is done, `/oauth/start` shows "credentials are not configured yet" 
 
 ## If the connection is lost (re-approve)
 
-Pushpay refresh tokens are single-use. If one is ever lost (a refresh response that never arrived, or a database write that failed), the owner gets the push "Holy Nudge lost its Pushpay connection. A Master Admin needs to approve it again." Until then the app shows "we couldn't load your list" and no nudges go out. Fix: the Master Admin opens the same `/oauth/start?key=...` link again and approves. The new token replaces the old one; nothing else to do. Other failures send a different alert ("could not read ChMS", "only got part of the ChMS data"); check `job_runs` and the Worker logs.
+Pushpay refresh tokens are single-use. If one is ever lost (a refresh response that never arrived, or a database write that failed), the owner gets the push "Pushpay connection lost: A Master Admin needs to approve it again", straight away from the page view that found it (and again from the next morning run). Until it is fixed the app shows leaders "We're reconnecting to the church system" and no nudges go out (decision 29). Fix: the Master Admin opens the same `/oauth/start?key=...` link again and approves. The new token replaces the old one; nothing else to do. Other failures send a different alert ("could not read ChMS", "only got part of the ChMS data"); check `job_runs` and the Worker logs.
+
+To see what happened, read the refresh record (outcome only, no tokens; newest 100 attempts):
+
+```sh
+npx wrangler d1 execute holy-nudge --remote --command "SELECT id, datetime(started_at/1000,'unixepoch') AS started, datetime(finished_at/1000,'unixepoch') AS finished, source, outcome, http_status, persist FROM oauth_refresh_log ORDER BY id DESC LIMIT 20"
+```
+
+A row still at `started` means the refresh request went out and its reply was never handled (a dropped connection or a killed request): the likeliest way a rotated token is lost. The Pages app keeps no logs of its own (Cloudflare Pages Functions logs are live-only, `npx wrangler pages deployment tail`), so this table is the record.
 
 ## When nudges go out
 

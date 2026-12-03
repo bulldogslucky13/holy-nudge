@@ -1,6 +1,6 @@
 // Deliver one payload to every device a leader has subscribed, cleaning up dead subscriptions.
 import type { Store } from '../db';
-import type { PushPayload } from './payload';
+import { alertPayload, type AlertReason, type PushPayload } from './payload';
 import type { PushSender } from './sender';
 
 export interface DeliveryCounts {
@@ -43,6 +43,24 @@ export async function deliverToLeader(
     } else {
       counts.failed++;
     }
+  }
+  return counts;
+}
+
+/**
+ * Alert the owner (is_owner rows only, every device) that something needs their attention. Used by the morning
+ * job when a run fails, and by the Pages functions the moment the Pushpay connection is found lost. The payload
+ * is a fixed message per reason: no names, no counts, no error text.
+ */
+export async function alertOwners(
+  store: Pick<Store, 'listLeaders' | 'listSubscriptions' | 'deleteSubscription' | 'markSubscriptionOk'>,
+  sender: PushSender,
+  reason: AlertReason,
+  now: Date,
+): Promise<DeliveryCounts> {
+  let counts = emptyCounts();
+  for (const row of await store.listLeaders()) {
+    if (row.isOwner) counts = addCounts(counts, await deliverToLeader(store, sender, row.id, alertPayload(reason), now));
   }
   return counts;
 }

@@ -17,7 +17,9 @@ async function run(env: Env, now: Date, force: boolean): Promise<JobOutcome> {
     config,
     store: createD1Store(env.DB),
     sender: senderFromEnv(env, DEFAULT_APP_BASE_URL),
-    dataSource: () => createDataSource(config, env, now),
+    // No onReauthFlagged here: a lost connection fails this run, and the run's failure path alerts the owner
+    // itself (alertReason 'reauth'), so a second, identical push would only repeat it.
+    dataSource: () => createDataSource(config, env, now, { source: 'cron' }),
     now,
     force,
   });

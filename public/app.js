@@ -17,7 +17,7 @@
      (real data not connected yet): prelaunch (a non-staff leader, starts at onboarding; add &fake=1 to click through),
      prelaunch-off (non-staff, notifications not on: the "finish setting up" screen),
      prelaunch-done (non-staff, all set up: the "you're all set" screen), admin-sample (staff seeing sample data),
-     admin-nofree (staff, and no Lead person is free to match).
+     admin-nofree (staff, and no Lead person is free to match), reconnect (the Pushpay connection is lost: "We're reconnecting").
      With admin or admin-sample, &tab=team opens the Team tab and &match=<leader id> opens that row's Lead chooser. */
   var mock = isLocal ? query.get('mock') : null;
   var mockPrelaunch = mock === 'prelaunch' || mock === 'prelaunch-off' || mock === 'prelaunch-done';
@@ -385,6 +385,8 @@
     return new Promise(function (resolve, reject) {
       setTimeout(function () {
         if (mock === 'invalid') return reject(new ApiError(401, 'invalid_token'));
+        // The Pushpay connection is lost (the server answers 503 reconnect_needed): the "We're reconnecting" screen.
+        if (mock === 'reconnect' && (path === '/api/me' || path === '/api/phone')) return reject(new ApiError(503, 'reconnect_needed'));
         if (path === '/api/me') return resolve(mockMe());
         if (path === '/api/vapid-public-key') return resolve({ key: 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U' });
         if (path === '/api/subscribe' && method === 'POST') return resolve({ ok: true });
@@ -887,6 +889,19 @@
   }
 
   function errorScreen() {
+    if (S.errorCode === 'reconnect_needed') {
+      // The church system connection is lost (docs/DECISIONS.md, 29). Said plainly and calmly: nothing for a
+      // leader to do, and the owner has already been told.
+      return h(
+        'div',
+        { class: 'screen center' },
+        markImg(),
+        h('h1', {}, 'We’re reconnecting to the church system'),
+        h('p', { class: 'lead' }, 'Your list will be back soon. Nothing you need to do, and nobody is forgotten in the meantime.'),
+        h('button', { class: 'btn primary', type: 'button', onclick: function () { load(); } }, 'Try again'),
+        wildwoodLogo()
+      );
+    }
     if (S.errorCode === 'rate_limited') {
       return h(
         'div',

@@ -3,7 +3,9 @@ import type { DataSource, HolyNudgeConfig } from '../core/types';
 import type { Env } from '../env';
 import { createFixtureSource } from './fixture';
 import { ChmsNotConfiguredError, missingSettings } from './oauth';
-import { createPushpayDataSource } from './pushpay';
+import { createPushpayDataSource, type RefreshHooks } from './pushpay';
+
+export type { RefreshHooks };
 
 export { ChmsNotConfiguredError };
 
@@ -14,7 +16,8 @@ export class DataSourceNotConnectedError extends Error {
   }
 }
 
-export function createDataSource(config: HolyNudgeConfig, env: Env, now: Date): DataSource {
+/** `tokens`: who is asking and what to do when the Pushpay connection is found lost (pushpay only). */
+export function createDataSource(config: HolyNudgeConfig, env: Env, now: Date, tokens?: RefreshHooks): DataSource {
   switch (config.dataSource) {
     case 'fixture':
       return createFixtureSource(now, config.timeZone);
@@ -30,7 +33,7 @@ export function createDataSource(config: HolyNudgeConfig, env: Env, now: Date): 
         CHMS_CLIENT_SECRET: env.CHMS_CLIENT_SECRET,
         CHMS_API_HOST: env.CHMS_API_HOST,
         TOKEN_ENC_KEY: env.TOKEN_ENC_KEY,
-      });
+      }, { tokens });
     }
     default: {
       const kind: never = config.dataSource;
