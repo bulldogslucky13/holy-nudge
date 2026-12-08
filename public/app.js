@@ -159,6 +159,138 @@
     window.scrollTo(0, 0);
   }
 
+  /* ---------------------------------------------------------------- motion
+   * Quick and quiet: motion only explains what changed. The durations and easing match --motion-* and --ease-out
+   * in styles.css. Only height (drawers), opacity and transform move. With Reduce Motion everything is instant:
+   * the CSS turns its own animations off, and these helpers check reducedMotion() themselves. */
+
+  var MOTION = { fast: 120, base: 200, slow: 280 };
+  var EASE_OUT = 'cubic-bezier(0.2, 0.8, 0.2, 1)';
+
+  function reducedMotion() {
+    return !window.matchMedia || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+
+  function canAnimate(el) {
+    return !!el && typeof el.animate === 'function' && !reducedMotion();
+  }
+
+  /* Animate el's height (and opacity) from its current look to `open` or shut, then call done(). The element is
+     clipped only while it moves. A newer call on the same element takes over from wherever this one has got to,
+     so a quick second tap reverses smoothly and nothing is ever left half open. */
+  function tweenHeight(el, open, done) {
+    var running = el._hnTween;
+    var fromH = null;
+    var fromO = open ? 0 : 1;
+    if (running) {
+      fromH = el.getBoundingClientRect().height;
+      fromO = Number(getComputedStyle(el).opacity);
+      running.cancel();
+      el._hnTween = null;
+    }
+    if (!canAnimate(el)) {
+      el.classList.remove('motion-clip');
+      if (done) done();
+      return;
+    }
+    var full = el.getBoundingClientRect().height; // its own height, now that nothing is animating it
+    if (fromH === null) fromH = open ? 0 : full;
+    var anim = el.animate(
+      [
+        { height: fromH + 'px', opacity: fromO },
+        { height: (open ? full : 0) + 'px', opacity: open ? 1 : 0 },
+      ],
+      // Held at the end until done() has put the real state in place, so the last frame never flickers.
+      { duration: full > 480 ? MOTION.slow : MOTION.base, easing: EASE_OUT, fill: 'forwards' }
+    );
+    el._hnTween = anim;
+    el.classList.add('motion-clip');
+    anim.onfinish = function () {
+      if (el._hnTween !== anim) return; // taken over by a newer tap
+      el._hnTween = null;
+      if (done) done();
+      el.classList.remove('motion-clip');
+      anim.cancel(); // let go of the held frame: the element is back to its own height, or hidden
+    };
+  }
+
+  /*
+   * A drawer: `trigger` opens and closes `panel` (a wrapper with no padding of its own, so the height can reach 0).
+   *   - a native <details> (trigger is its <summary>): the open attribute is right at rest; while closing it stays
+   *     set until the content has slid shut, and the class `closing` turns the chevron at once.
+   *   - a button with aria-expanded: the panel's `hidden` is right at rest.
+   * onChange(open) runs at the tap, before any animation, so state kept for a re-render (S.fu, S.up...) is never
+   * behind the screen: a re-render mid-animation rebuilds the drawer at rest in its new state, with no replay.
+   * Keyboard works as before (Enter and Space on a summary or button arrive here as a click).
+   */
+  function drawer(trigger, panel, onChange) {
+    var details = trigger.tagName === 'SUMMARY' ? trigger.parentNode : null;
+    panel._hnOpen = details ? details.open : trigger.getAttribute('aria-expanded') === 'true'; // where it is headed
+    trigger.addEventListener('click', function (ev) {
+      if (details) ev.preventDefault(); // we set `open` ourselves, around the animation
+      var now = !panel._hnOpen;
+      panel._hnOpen = now;
+      if (details) {
+        details.classList.toggle('closing', !now);
+        if (now) details.open = true;
+      } else {
+        trigger.setAttribute('aria-expanded', now ? 'true' : 'false');
+        if (now) panel.hidden = false;
+      }
+      if (onChange) onChange(now);
+      tweenHeight(panel, now, function () {
+        if (now || panel._hnOpen) return;
+        if (details) {
+          details.classList.remove('closing');
+          details.open = false;
+        } else panel.hidden = true;
+      });
+    });
+    if (details) {
+      // Opened or closed some other way (the browser's find in page): follow it.
+      details.addEventListener('toggle', function () {
+        if (panel._hnTween || details.open === panel._hnOpen) return;
+        panel._hnOpen = details.open;
+        if (onChange) onChange(details.open);
+      });
+    }
+  }
+
+  /* Something that has just been put on screen in place of nothing (a panel, a form): it grows open like a drawer. */
+  function growIn(el) {
+    if (el && el.isConnected) tweenHeight(el, true);
+  }
+
+  /* The reverse, before the change that removes it: shrink shut, then run `then` (at once with Reduce Motion). */
+  function shrinkThen(el, then) {
+    if (!el || !el.isConnected) return then();
+    tweenHeight(el, false, then);
+  }
+
+  /* One-shot marks for what should animate in on the next render (the render rebuilds everything, so a panel
+     that was already showing must not replay). */
+  var enterNext = {};
+  function markEnter(key) {
+    enterNext[key] = true;
+  }
+  function takeEnter(key) {
+    var yes = !!enterNext[key];
+    delete enterNext[key];
+    return yes;
+  }
+
+  /* A panel that opens in place (Team: the add form, a new link, the Lead chooser), in a wrapper with no padding so
+     it can grow from nothing. It grows in only on the render after markEnter(key). */
+  function openingPanel(el, key) {
+    return h('div', { class: 'drawer-panel' + (takeEnter(key) ? ' grow-in' : '') }, el);
+  }
+
+  /* Shrink the opening panel around the element with this id (or holding `el`) shut, then run `then`. */
+  function closePanel(el, then) {
+    var wrap = el && el.closest ? el.closest('.drawer-panel') : null;
+    shrinkThen(wrap, then);
+  }
+
   /* ---------------------------------------------------------------- formatting */
 
   function firstName(name) {
@@ -652,7 +784,10 @@
   /* silent: keep the current screen (no loading screen, and a failure leaves it alone).
      tap: the leader tapped Refresh, so show it (busy, then done or a failure note). Only the tap animates. */
   function load(silent, tap) {
-    if (!silent) show(loadingScreen());
+    if (!silent) {
+      show(loadingScreen());
+      shown.view = 'loading';
+    }
     var hold = tap
       ? new Promise(function (resolve) {
           setTimeout(resolve, REFRESH_MIN_MS);
@@ -776,25 +911,49 @@
       .catch(function () {});
   }
 
+  /* What the last render showed, so only a real change of screen or tab fades in. A Refresh, a drawer or a
+     panel re-renders the same screen and tab: that must not replay anything. */
+  var shown = { view: null, tab: null };
+
   function render() {
     if (closeOpenMenu) closeOpenMenu(false); // its node is about to be replaced
     switch (S.view) {
       case 'notoken':
-        return show(noTokenScreen());
+        show(noTokenScreen());
+        break;
       case 'invalid':
-        return show(invalidScreen());
+        show(invalidScreen());
+        break;
       case 'error':
-        return show(errorScreen());
+        show(errorScreen());
+        break;
       case 'onboarding':
-        return show(onboardingScreen());
+        show(onboardingScreen());
+        break;
       case 'success':
-        return show(successScreen());
+        show(successScreen());
+        break;
       case 'main':
         show(mainScreen());
-        return revealSelectedTab();
+        revealSelectedTab();
+        break;
       default:
-        return show(loadingScreen());
+        show(loadingScreen());
     }
+    enterNext = {}; // marks are for this render only
+    Array.prototype.forEach.call(root.querySelectorAll('.grow-in'), function (el) {
+      el.classList.remove('grow-in');
+      growIn(el);
+    });
+    var tab = S.view === 'main' && S.me && S.me.admin ? S.tab : null;
+    var first = root.firstElementChild;
+    if (shown.view !== S.view && first) first.classList.add('screen-in'); // a new screen, or the list's first arrival
+    else if (shown.tab !== tab) {
+      var panel = root.querySelector('.tab-panel');
+      if (panel) panel.classList.add('tab-in');
+    }
+    shown.view = S.view;
+    shown.tab = tab;
   }
 
   /* ---------------------------------------------------------------- simple message screens */
@@ -1308,10 +1467,13 @@
     if (me.admin) parts.push(tabBar());
 
     var tab = me.admin ? S.tab : 'mine';
-    if (tab === 'mine') parts.push(mineView());
-    else if (tab === 'unassigned') parts.push(unassignedView());
-    else if (tab === 'followups') parts.push(followUpsView());
-    else parts.push(teamView());
+    var view;
+    if (tab === 'mine') view = mineView();
+    else if (tab === 'unassigned') view = unassignedView();
+    else if (tab === 'followups') view = followUpsView();
+    else view = teamView();
+    view.classList.add('tab-panel'); // fades in on a tab change (render)
+    parts.push(view);
 
     parts.push(footer());
     return h('div', {}, parts);
@@ -1484,31 +1646,24 @@
     var name = (item.individual && item.individual.name) || 'Unnamed';
     var body = h(
       'div',
-      { class: 'up-body', id: bodyId, hidden: !open },
+      { class: 'up-body', id: bodyId },
       h('div', { class: 'meta' }, h('span', { class: 'chip' }, item.queueName || 'Queue'), h('span', { class: 'chip' }, statusWords(item.status))),
       upActions(item)
     );
+    var panel = h('div', { class: 'drawer-panel', hidden: !open }, body);
     // Opened and closed in place (no re-render), so keyboard focus stays on the row; S.up keeps it across a Refresh.
     var btn = h(
       'button',
-      {
-        class: 'up-toggle',
-        type: 'button',
-        'aria-expanded': open ? 'true' : 'false',
-        'aria-controls': bodyId,
-        onclick: function () {
-          var now = btn.getAttribute('aria-expanded') !== 'true';
-          btn.setAttribute('aria-expanded', now ? 'true' : 'false');
-          body.hidden = !now;
-          S.up[id] = now;
-          if (now) fetchUpPhone(item, body);
-        },
-      },
+      { class: 'up-toggle', type: 'button', 'aria-expanded': open ? 'true' : 'false', 'aria-controls': bodyId },
       h('span', { class: 'up-name' }, name),
       h('span', { class: 'up-when' }, upWhen(item.daysUntilDue)),
       h('span', { class: 'fu-chevron', 'aria-hidden': 'true' })
     );
-    return h('li', { class: 'up-row' }, btn, body);
+    drawer(btn, panel, function (now) {
+      S.up[id] = now;
+      if (now) fetchUpPhone(item, body);
+    });
+    return h('li', { class: 'up-row' }, btn, panel);
   }
 
   function unassignedView() {
@@ -1585,14 +1740,20 @@
   function followUpGroup(q, g, openByDefault) {
     var key = q.id + '\u0001' + (g.leader ? g.leader.name : '');
     var name = g.leader ? g.leader.name : 'No leader yet';
-    var d = h(
-      'details',
-      { class: 'group', open: fuState('g', key, openByDefault) },
-      h('summary', {}, h('span', { class: 'group-title' }, h('span', {}, name), h('span', { class: 'chip accent' }, g.items.length + ' ' + plural(g.items.length, 'student', 'students')), g.leader && g.notificationsOn === false ? h('span', { class: 'chip' }, 'notifications off') : null)),
-      h('ul', { class: 'list' }, g.items.map(function (i) { return personCard(i); }))
+    // Notifications off: a small bell with a strike, like the Team tab's, right after the name (the joiner keeps it
+    // on the last word's line). Nothing when they are on.
+    var off = g.leader && g.notificationsOn === false
+      ? [document.createTextNode('⁠'), h('span', { class: 'bell off inline', role: 'img', 'aria-label': 'Notifications off', title: 'Notifications off' })]
+      : null;
+    var summary = h(
+      'summary',
+      {},
+      h('span', { class: 'group-title' }, h('span', { class: 'group-name' }, name, off), h('span', { class: 'chip accent' }, g.items.length + ' ' + plural(g.items.length, 'student', 'students')))
     );
-    d.addEventListener('toggle', function () {
-      if (d.open !== fuState('g', key, openByDefault)) S.fu.g[key] = d.open; // only a hand change is remembered
+    var panel = h('div', { class: 'drawer-panel' }, h('ul', { class: 'list' }, g.items.map(function (i) { return personCard(i); })));
+    var d = h('details', { class: 'group', open: fuState('g', key, openByDefault) }, summary, panel);
+    drawer(summary, panel, function (now) {
+      if (now !== fuState('g', key, openByDefault)) S.fu.g[key] = now; // only a hand change is remembered
     });
     return d;
   }
@@ -1602,35 +1763,25 @@
     var bodyId = 'fu-body-' + q.id.replace(/[^A-Za-z0-9_-]/g, '_');
     var titleKids = [h('span', { class: 'fu-name' }, q.name), h('span', { class: 'fu-count small' }, waitingLine(q.items))];
     var head;
-    var body;
+    var leadersHere = q.groups.length;
+    var openLeaders = leadersHere <= 3;
+    var body = h('div', { class: 'fu-body', id: bodyId }, h('div', { class: 'list' }, q.groups.map(function (g) { return followUpGroup(q, g, openLeaders); })));
+    var panel = h('div', { class: 'drawer-panel', hidden: !open }, body);
     if (collapsible) {
       // Opened and closed in place (no re-render), so keyboard focus stays on the button; S.fu keeps it across a Refresh.
       head = h(
         'button',
-        {
-          class: 'fu-toggle',
-          type: 'button',
-          'aria-expanded': open ? 'true' : 'false',
-          'aria-controls': bodyId,
-          onclick: function () {
-            var now = head.getAttribute('aria-expanded') !== 'true';
-            head.setAttribute('aria-expanded', now ? 'true' : 'false');
-            body.hidden = !now;
-            S.fu.q[q.id] = now;
-          },
-        },
+        { class: 'fu-toggle', type: 'button', 'aria-expanded': open ? 'true' : 'false', 'aria-controls': bodyId },
         h('span', { class: 'fu-title' }, titleKids),
         h('span', { class: 'fu-chevron', 'aria-hidden': 'true' })
       );
+      drawer(head, panel, function (now) { S.fu.q[q.id] = now; });
     } else {
       head = h('div', { class: 'fu-toggle static' }, h('h3', { class: 'fu-title' }, titleKids));
     }
-    var leadersHere = q.groups.length;
-    var openLeaders = leadersHere <= 3;
-    body = h('div', { class: 'fu-body', id: bodyId, hidden: !open }, h('div', { class: 'list' }, q.groups.map(function (g) { return followUpGroup(q, g, openLeaders); })));
     var coord = coordinatorLine(a, q);
     var link = q.url ? h('a', { class: 'fu-link small', href: q.url, target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Open ' + q.name + ' in ChMS' }, 'Open queue in ChMS') : null;
-    return h('section', { class: 'fu-queue' }, head, coord || link ? h('div', { class: 'fu-meta' }, coord, link) : null, body);
+    return h('section', { class: 'fu-queue' }, head, coord || link ? h('div', { class: 'fu-meta' }, coord, link) : null, panel);
   }
 
   function followUpsView() {
@@ -1777,6 +1928,7 @@
           S.me.admin.leaders.sort(function (a, b) { return a.name.localeCompare(b.name); });
           S.minted[row.id] = res.url;
           S.justAdded = row.id;
+          markEnter('minted-' + row.id);
           S.addName = '';
           S.addRole = 'leader';
           S.addOpen = false;
@@ -1799,26 +1951,30 @@
     if (!S.addOpen) {
       var openBtn = h('button', { class: 'btn small-btn', type: 'button', onclick: function () {
         S.addOpen = true;
+        markEnter('add-form');
         renderInPlace();
         var el = document.getElementById('add-leader-name');
         if (el) el.focus();
       } }, 'Add a leader');
-      return h('div', { class: 'add-closed' }, openBtn, added && url ? h('div', { class: 'panel' }, mintedPanel(added, url)) : null);
+      return h('div', { class: 'add-closed' }, openBtn, added && url ? openingPanel(h('div', { class: 'panel' }, mintedPanel(added, url)), 'minted-' + added.id) : null);
     }
 
     var cancelBtn = h('button', { class: 'btn link', type: 'button', onclick: function () {
       S.addOpen = false;
       S.addName = '';
       S.addRole = 'leader';
-      renderInPlace();
+      closePanel(cancelBtn, renderInPlace);
     } }, 'Cancel');
     form.querySelector('.add-row').appendChild(cancelBtn);
-    return h(
-      'div',
-      { class: 'panel' },
-      h('h3', {}, 'Add a leader'),
-      h('p', { class: 'muted small' }, 'For someone who isn’t in ChMS yet. We’ll make them a personal link. Send it to them: they open it on their phone and follow the steps.'),
-      form
+    return openingPanel(
+      h(
+        'div',
+        { class: 'panel' },
+        h('h3', {}, 'Add a leader'),
+        h('p', { class: 'muted small' }, 'For someone who isn’t in ChMS yet. We’ll make them a personal link. Send it to them: they open it on their phone and follow the steps.'),
+        form
+      ),
+      'add-form'
     );
   }
 
@@ -1881,6 +2037,7 @@
     return api('/api/leader-link', { method: 'POST', body: { leaderId: l.id } })
       .then(function (res) {
         if (res.self) adoptOwnNewLink(res.url);
+        if (!S.minted[l.id]) markEnter('minted-' + l.id);
         S.minted[l.id] = res.url;
         l.hasLink = true;
         renderInPlace();
@@ -1938,7 +2095,11 @@
           });
         } }, label),
         h('a', { class: 'btn small-btn primary', href: mailtoFor({ name: l.name, url: url }), 'aria-label': 'Email the new link to ' + l.name }, 'Email'),
-        h('button', { class: 'btn small-btn link', type: 'button', onclick: function () { delete S.minted[l.id]; if (S.justAdded === l.id) S.justAdded = null; renderInPlace(); } }, 'Done')
+        h('button', { class: 'btn small-btn link', type: 'button', onclick: function (ev) {
+          delete S.minted[l.id];
+          if (S.justAdded === l.id) S.justAdded = null;
+          closePanel(ev.currentTarget, renderInPlace);
+        } }, 'Done')
       )
     );
   }
@@ -1970,14 +2131,29 @@
           h('div', { class: 'confirm-btns' }, cancelBtn, okBtn)
         )
       );
+      // Closing fades the dialog and its backdrop out first (quicker than it came in); with Reduce Motion it is instant.
+      var leaving = false;
+      function leave() {
+        if (leaving) return;
+        leaving = true;
+        if (reducedMotion()) return dlg.close();
+        dlg.classList.add('leaving');
+        setTimeout(function () { if (dlg.open) dlg.close(); }, MOTION.fast);
+      }
       okBtn.addEventListener('click', function () {
+        if (leaving) return;
         confirmed = true;
-        dlg.close();
+        leave();
       });
-      cancelBtn.addEventListener('click', function () { dlg.close(); });
+      cancelBtn.addEventListener('click', leave);
+      // Escape: the same fade. (If the browser insists and closes at once, `close` below still tidies up.)
+      dlg.addEventListener('cancel', function (ev) {
+        ev.preventDefault();
+        leave();
+      });
       // The dialog itself has no padding, so a click whose target is the dialog is a click on the backdrop.
       dlg.addEventListener('click', function (ev) {
-        if (ev.target === dlg) dlg.close();
+        if (ev.target === dlg) leave();
       });
       dlg.addEventListener('close', function () {
         if (dlg.parentNode) dlg.parentNode.removeChild(dlg);
@@ -1993,6 +2169,7 @@
   /* ---- matching a leader to their Lead (ChMS) person (staff) ---- */
 
   function openMatch(l) {
+    if (S.matchOpen !== l.id) markEnter('match-' + l.id);
     S.matchOpen = l.id;
     S.matchChoice = '';
     S.matchMore = false;
@@ -2006,11 +2183,12 @@
   }
 
   function closeMatch() {
+    var panel = S.matchOpen === null ? null : document.getElementById('match-panel-' + S.matchOpen);
     S.matchOpen = null;
     S.matchChoice = '';
     S.matchMore = false;
     S.matchQuery = null;
-    renderInPlace();
+    closePanel(panel, renderInPlace);
   }
 
   function matchErrorWords(e) {
@@ -2043,11 +2221,15 @@
           S.me.admin.leadPeople = S.me.admin.leadPeople.filter(function (p) { return p.id !== chmsId; });
         }
         S.matchNote[l.id] = chmsId === null ? 'Match cleared. Their link still works.' : 'Matched to ' + personName + ' in Lead.';
+        markEnter('note-' + l.id);
+        var panel = document.getElementById('match-panel-' + l.id);
         S.matchOpen = null;
         S.matchChoice = '';
         S.matchQuery = null;
-        renderInPlace();
-        refreshInPlace();
+        closePanel(panel, function () {
+          renderInPlace();
+          refreshInPlace();
+        });
       })
       .catch(function (e) {
         if (e instanceof ApiError && e.status === 401) {
@@ -2088,9 +2270,10 @@
       var more = null;
       if (canChoose) {
         var form = chooserForm(l, people, NM, statusEl, 'Change match', null);
-        more = h('details', { class: 'match-more' }, h('summary', null, 'Match to someone else'), form);
-        if (S.matchMore) more.setAttribute('open', '');
-        more.addEventListener('toggle', function () { S.matchMore = more.open; });
+        var moreSummary = h('summary', null, 'Match to someone else');
+        var morePanel = h('div', { class: 'drawer-panel' }, form);
+        more = h('details', { class: 'match-more', open: S.matchMore }, moreSummary, morePanel);
+        drawer(moreSummary, morePanel, function (now) { S.matchMore = now; });
       }
       var openLead = l.leadUrl
         ? h('a', { class: 'btn primary open-lead', href: l.leadUrl, target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Open ' + l.name + ' in Lead' }, 'Open in Lead')
@@ -2278,7 +2461,7 @@
   function leaderRow(l) {
     var statusEl = h('p', { class: 'status-line small', role: 'status' });
     if (S.matchNote[l.id]) {
-      statusEl.className = 'status-line small ok';
+      statusEl.className = 'status-line small ok' + (takeEnter('note-' + l.id) ? ' appear' : '');
       statusEl.textContent = S.matchNote[l.id];
     }
     var minted = l.id === S.justAdded ? null : S.minted[l.id]; // the just-added person's link shows under the add form
@@ -2314,8 +2497,8 @@
         : null,
       coordinatesLine(l),
       h('p', { class: 'muted small' }, seen),
-      minted ? mintedPanel(l, minted) : null,
-      choosing ? matchPanel(l) : null,
+      minted ? openingPanel(mintedPanel(l, minted), 'minted-' + l.id) : null,
+      choosing ? openingPanel(matchPanel(l), 'match-' + l.id) : null,
       statusEl
     );
   }
@@ -2452,6 +2635,8 @@
       token = pathToken || storedToken;
     }
     setUpServiceWorker();
+    // iOS Safari shows :active (the pressed look) only on pages that listen for touches.
+    document.addEventListener('touchstart', function () {}, { passive: true });
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState === 'visible' && S.me && S.view === 'main' && Date.now() - S.loadedAt > 60000) load(true);
     });
