@@ -45,7 +45,7 @@ describe('fixture source', () => {
     const r = computeNudges(queues, entries, config, NOW);
 
     const parking = new Set(queues.filter((q) => config.excludedQueues.includes(q.name)).map((q) => q.id));
-    expect(parking.size).toBe(2);
+    expect(parking.size).toBe(1);
     const included = entries.filter((e) => !parking.has(e.queueId));
     const expectedBehind = included.filter((e) => isBehind(e, NOW, config.timeZone));
 

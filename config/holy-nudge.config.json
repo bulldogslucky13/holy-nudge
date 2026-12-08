@@ -1,8 +1,7 @@
 {
   "processId": "37",
   "excludedQueues": [
-    "DONE- do not move here unless you have left a note",
-    "Not Interested"
+    "DONE- do not move here unless you have left a note"
   ],
   "timeZone": "America/Chicago",
   "morningHour": 8,

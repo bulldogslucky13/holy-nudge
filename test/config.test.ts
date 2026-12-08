@@ -7,8 +7,7 @@ describe('config', () => {
     expect(c.processId).toBe('37');
     expect(c.timeZone).toBe('America/Chicago');
     expect(c.morningHour).toBe(8);
-    expect(c.excludedQueues).toContain('Not Interested');
-    expect(c.excludedQueues).toContain('DONE- do not move here unless you have left a note');
+    expect(c.excludedQueues).toEqual(['DONE- do not move here unless you have left a note']);
     expect(c.chmsBaseUrl).toBe('https://wildwood.ccbchurch.com');
   });
   it('rejects bad values with a clear error', () => {

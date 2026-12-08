@@ -206,7 +206,7 @@ Not documented anywhere I could read (OpenAPI page, PQ, GS, GEN). UNKNOWN (needs
 3. Check the integrity counts against `status_counts` from `GET /queues/{id}` (see section 2) and fail loudly on mismatch.
 4. **CORRECTED:** DONE entries are fetched (all four statuses), so the per-status counts can be checked. On a count mismatch the queue is re-read once (people may be moving through it); a second mismatch throws `IncompleteDataError`.
 
-`NOT_STARTED`/`WAITING`/`IN_PROCESS` rows for the two parking queues are excluded by config before any rule runs, so avoid even fetching them (skip those queue ids).
+`NOT_STARTED`/`WAITING`/`IN_PROCESS` rows for the parking queues are excluded by config (two then; only DONE since 2026-12-08) before any rule runs, so avoid even fetching them (skip those queue ids).
 
 Contradictions with ARCHITECTURE.md or the brief:
 
