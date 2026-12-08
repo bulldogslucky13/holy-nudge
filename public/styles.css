@@ -35,6 +35,17 @@
   --radius: 18px;
   --shadow: 0 1px 2px rgba(41, 48, 62, 0.06), 0 4px 14px rgba(41, 48, 62, 0.05);
   --font: "Montserrat", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --press-tint: rgba(41, 48, 62, 0.06); /* a row under the finger */
+
+  /* Motion: quick and quiet, to explain what changed. MOTION in public/app.js matches these.
+     fast: presses, small things appearing, things leaving. base: drawers, tabs, dialogs. slow: whole screens,
+     tall drawers. One easing that starts quick and settles, never overshoots; ease-in only for leaving.
+     Every animation lives under prefers-reduced-motion: no-preference (bottom of this file). */
+  --motion-fast: 120ms;
+  --motion-base: 200ms;
+  --motion-slow: 280ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
   color-scheme: light dark;
 }
 
@@ -59,6 +70,7 @@
     --wm-holy: #ffffff;
     --wm-nudge: #9db8a3;
     --shadow: 0 0 0 transparent; /* not "none": it is used inside shadow lists */
+    --press-tint: rgba(242, 245, 243, 0.07);
   }
   .wordmark img, .wordmark svg { box-shadow: 0 0 0 1px var(--line); }
 }
@@ -155,7 +167,6 @@ a { color: var(--accent-text); }
   cursor: pointer;
   touch-action: manipulation;
 }
-.btn:active { transform: scale(0.98); }
 .btn[disabled] { opacity: 0.6; cursor: default; }
 
 .btn.primary {
@@ -288,7 +299,7 @@ a { color: var(--accent-text); }
   touch-action: manipulation;
 }
 .refresh-btn::after { content: ""; position: absolute; inset: -5px; }
-.refresh-btn:active { transform: scale(0.96); }
+.refresh-btn:active { transform: scale(0.96); } /* the other pressed states are together near the end */
 .refresh-btn[disabled] { opacity: 0.6; cursor: default; }
 .refresh-glyph {
   grid-area: 1 / 1;
@@ -418,6 +429,8 @@ details.group > summary {
   cursor: pointer;
   min-height: 52px;
   padding: 10px 12px;
+  border-radius: calc(var(--radius) - 4px);
+  touch-action: manipulation;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -431,14 +444,33 @@ details.group > summary::after {
   height: 9px;
   border-right: 2.5px solid var(--accent);
   border-bottom: 2.5px solid var(--accent);
-  transform: rotate(45deg);
-  margin: -4px 4px 0 6px;
+  /* Turned by transform alone (the 2px lift stands in for the old -4px/4px margins), so it can turn smoothly. */
+  transform: translateY(-2px) rotate(45deg);
+  margin: 0 4px 0 6px;
   flex: 0 0 auto;
 }
-details.group[open] > summary::after { transform: rotate(-135deg); margin-top: 4px; }
-details.group > .list { padding: 4px 4px 8px; }
+/* `closing`: the drawer is sliding shut (open is removed when it gets there); the chevron turns at the tap. */
+details.group[open]:not(.closing) > summary::after { transform: translateY(2px) rotate(-135deg); }
+details.group > .drawer-panel > .list { padding: 4px 4px 8px; }
 
 .group-title { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; min-width: 0; }
+.group-name { min-width: 0; overflow-wrap: anywhere; }
+/* Notifications off, after a leader's name: the Team tab's bell, sized to the name and centred on its capitals
+   (Montserrat caps are 0.7em tall, so a 1.15em icon sits 0.225em below the baseline). */
+.bell.inline {
+  display: inline-block;
+  width: 1.15em;
+  height: 1.15em;
+  margin-left: 6px;
+  vertical-align: -0.225em;
+}
+
+/* ---------- drawers (see drawer() in app.js) ---------- */
+
+/* The part of a drawer that opens and shuts. No padding, border or margin of its own, so its height can reach 0;
+   what it holds keeps its own spacing. Clipped only while it moves. */
+.drawer-panel[hidden] { display: none; }
+.motion-clip { overflow: hidden; }
 
 /* ---------- follow-ups: one section per queue ---------- */
 
@@ -475,12 +507,12 @@ details.group > .list { padding: 4px 4px 8px; }
   flex: 0 0 auto;
   width: 9px;
   height: 9px;
-  margin: -4px 4px 0 6px;
+  margin: 0 4px 0 6px;
   border-right: 2.5px solid var(--accent);
   border-bottom: 2.5px solid var(--accent);
-  transform: rotate(45deg);
+  transform: translateY(-2px) rotate(45deg);
 }
-.fu-toggle[aria-expanded="true"] .fu-chevron { transform: rotate(-135deg); margin-top: 4px; }
+.fu-toggle[aria-expanded="true"] .fu-chevron { transform: translateY(2px) rotate(-135deg); }
 .fu-meta {
   display: flex;
   flex-wrap: wrap;
@@ -497,11 +529,7 @@ details.group > .list { padding: 4px 4px 8px; }
   font-weight: 600;
 }
 .fu-body { padding: 4px 4px 0; }
-.fu-body[hidden] { display: none; }
 .fu-quiet { margin: 16px 4px 0; }
-@media (prefers-reduced-motion: no-preference) {
-  .fu-chevron { transition: transform 0.15s ease; }
-}
 
 /* ---------- Mine: coming up this week (quieter than an overdue card: no stripe, no clay, no filled button) ---------- */
 
@@ -539,9 +567,8 @@ details.group > .list { padding: 4px 4px 8px; }
 .up-toggle:focus-visible { outline-offset: -3px; }
 .up-name { flex: 1 1 auto; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
 .up-when { flex: 0 0 auto; color: var(--muted); font-size: 0.9rem; }
-.up-toggle[aria-expanded="true"] .fu-chevron { transform: rotate(-135deg); margin-top: 4px; }
+.up-toggle[aria-expanded="true"] .fu-chevron { transform: translateY(2px) rotate(-135deg); }
 .up-body { display: grid; gap: 10px; padding: 0 16px 14px; }
-.up-body[hidden] { display: none; }
 .up-body .meta { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
 .up-body .actions .btn { min-height: 44px; }
 .up-body .actions .btn.open-chms { flex: 1.7 1 auto; }
@@ -627,7 +654,7 @@ button.match-icon::after { content: ""; position: absolute; inset: -14px; }
 /* Staff Team rows: compact (name, chips, coordinator line, last opened); link actions sit in the menu. */
 .card.leader-card { gap: 6px; padding: 14px 16px; }
 .card.leader-card > .meta { margin-top: 2px; }
-.card.leader-card > .minted, .card.leader-card > .match-panel { margin-top: 6px; }
+.card.leader-card > .drawer-panel > .minted, .card.leader-card > .drawer-panel > .match-panel { margin-top: 6px; }
 .coordinates { overflow-wrap: anywhere; }
 .person-end { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
 
@@ -700,7 +727,7 @@ button.match-icon::after { content: ""; position: absolute; inset: -14px; }
 /* ---------- add a leader (staff) ---------- */
 
 .add-closed { display: grid; gap: 12px; justify-items: start; margin: 4px 0 12px; }
-.add-closed .panel { justify-self: stretch; }
+.add-closed > .drawer-panel { justify-self: stretch; }
 .add-form { display: grid; gap: 8px; }
 .field-label {
   font-weight: 700;
@@ -785,12 +812,11 @@ button.match-icon::after { content: ""; position: absolute; inset: -14px; }
   border-right: 2px solid var(--accent);
   border-bottom: 2px solid var(--accent);
   transform: rotate(-45deg);
-  transition: transform 0.15s;
 }
-.match-more[open] > summary::before { transform: rotate(45deg); }
-@media (prefers-reduced-motion: reduce) { .match-more > summary::before { transition: none; } }
-.match-more > summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
-.match-more > .match-form { padding-top: 4px; }
+.match-more[open]:not(.closing) > summary::before { transform: rotate(45deg); }
+.match-more > summary { border-radius: 8px; touch-action: manipulation; }
+.match-more > summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.match-more > .drawer-panel > .match-form { padding-top: 4px; }
 .match-quiet {
   display: flex;
   justify-content: space-between;
@@ -871,11 +897,47 @@ dialog.confirm::backdrop { background: rgba(27, 32, 41, 0.6); }
 .footer { margin-top: 28px; display: grid; gap: 10px; justify-items: center; text-align: center; }
 .footer p, .center-text { text-wrap: balance; }
 
+/* ---------- pressed: immediate feedback under the finger (a state, not an animation, so it stays with Reduce Motion) ---------- */
+
+.btn:active, .tab:active { transform: scale(0.98); }
+.more-btn:active, button.match-icon:active { transform: scale(0.94); }
+details.group > summary:active,
+.fu-toggle:not(.static):active,
+.up-toggle:active,
+.match-more > summary:active,
+.role-option:active,
+.person-option:active { background-color: var(--press-tint); }
+.menu-item:active { background: var(--line); }
+
+/* ---------- motion. Everything that moves is in here, so Reduce Motion turns it all off (app.js checks too). ---------- */
+
 @media (prefers-reduced-motion: no-preference) {
-  .btn { transition: transform 0.08s ease; }
+  .btn, .tab, .refresh-btn, .more-btn, button.match-icon { transition: transform var(--motion-fast) var(--ease-out); }
+
+  /* Chevrons turn with their drawer, over the same time. */
+  details.group > summary::after,
+  .fu-chevron,
+  .match-more > summary::before { transition: transform var(--motion-base) var(--ease-out); }
+
+  /* A new screen (or the list arriving after loading), and a tab's content: a short fade, a few pixels of rise. */
+  .screen-in { animation: rise-in var(--motion-slow) var(--ease-out); }
+  .tab-in { animation: rise-in var(--motion-base) var(--ease-out); }
+
+  /* A note that has just appeared (for example "Matched to ..."). */
+  .appear { animation: fade-in var(--motion-base) var(--ease-out); }
+
+  /* The link menu opens from its button. Closing is instant. */
+  .menu:not([hidden]) { transform-origin: top right; animation: pop-in var(--motion-fast) var(--ease-out); }
+  .menu.up:not([hidden]) { transform-origin: bottom right; }
+
+  /* The confirm dialog rises in over a fading backdrop, and fades out a little quicker (app.js adds .leaving). */
+  dialog.confirm[open] { animation: dialog-in var(--motion-base) var(--ease-out); }
+  dialog.confirm[open]::backdrop { animation: fade-in var(--motion-base) var(--ease-out); }
+  dialog.confirm.leaving { animation: fade-out var(--motion-fast) var(--ease-in) forwards; }
+  dialog.confirm.leaving::backdrop { animation: fade-out var(--motion-fast) var(--ease-in) forwards; }
 
   /* Refresh: all of the movement lives here. With reduced motion the button is dimmed while busy, then shows the tick. */
-  .refresh-glyph { transition: opacity 0.2s ease; }
+  .refresh-glyph { transition: opacity var(--motion-base) ease; }
   .rf-busy .refresh-glyph.arrow { animation: rf-spin 0.7s linear infinite; }
   /* The bell swings from its top, once (about two swings) and settles; the clapper trails a little. Only the
      bell and clapper move: the navy tile and halo stay put. */
@@ -886,6 +948,11 @@ dialog.confirm::backdrop { background: rgba(27, 32, 41, 0.6); }
   .rf-glow .wm-halo { transform-box: fill-box; transform-origin: center; animation: rf-glow 0.9s ease-out 1; }
   .rf-glow .wm-ring { animation: rf-ring 0.9s ease-out 1; }
 }
+@keyframes rise-in { from { opacity: 0; transform: translateY(4px); } }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes fade-out { to { opacity: 0; } }
+@keyframes pop-in { from { opacity: 0; transform: scale(0.96); } }
+@keyframes dialog-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } }
 @keyframes rf-spin { to { transform: rotate(360deg); } }
 @keyframes rf-swing {
   0% { transform: rotate(0); }
