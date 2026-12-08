@@ -881,6 +881,7 @@
     // Settings (staff): which break's panel is open (a break id, 'new' for the add form, or null) and what is typed
     // in it, so a re-render (a Refresh, the switch) never loses it; and whether the switch is waiting on the server.
     brk: { open: null, name: '', first: '', last: '' },
+    brkBusy: false, // a break save or delete is waiting on the server: panels do not open or close until it answers
     swBusy: false,
     swNote: '', // a failed switch change: its note shows under the switch until the next change
   };
@@ -2995,6 +2996,7 @@
 
   /* Open a break's panel (or the empty one for a new break), with what it holds now. One panel at a time. */
   function openBreak(b) {
+    if (S.brkBusy) return; // a save or delete is on its way: the panels stay put until it answers
     var key = b ? b.id : 'new';
     var other = S.brk.open !== null && S.brk.open !== key ? document.getElementById('brk-form') : null;
     if (other) {
@@ -3011,6 +3013,7 @@
 
   /* Shut the open panel, then put focus back on what opened it. */
   function closeBreak(focusId) {
+    if (S.brkBusy) return; // as openBreak: a late answer must never shut a panel opened after it was sent
     var was = S.brk.open;
     var form = document.getElementById('brk-form');
     S.brk = { open: null, name: '', first: '', last: '' };
@@ -3111,6 +3114,7 @@
           statusEl.textContent = 'Deleting…';
           api('/api/break-delete', { method: 'POST', body: { id: b.id } })
             .then(function (res) {
+              S.brkBusy = false;
               takeNudges(res);
               announce(b.name + ' deleted.');
               // The whole row (with its open panel) shrinks shut, then the list is redrawn without it.
@@ -3127,11 +3131,14 @@
       });
     }
     function busy(on) {
+      S.brkBusy = on; // also holds every panel where it is (openBreak, closeBreak) until the answer is in
       saveBtn.disabled = on;
+      cancelBtn.disabled = on;
       if (deleteBtn) deleteBtn.disabled = on;
     }
     function failed(e) {
       if (e instanceof ApiError && e.status === 401) {
+        S.brkBusy = false;
         S.view = 'invalid';
         return render();
       }
@@ -3175,6 +3182,7 @@
       statusEl.textContent = 'Saving…';
       api(b ? '/api/break-edit' : '/api/break-add', { method: 'POST', body: body })
         .then(function (res) {
+          S.brkBusy = false;
           takeNudges(res);
           announce(body.name + ' saved.');
           var saved = (nudgeSettings() ? nudgeSettings().breaks : []).filter(function (x) { return x.firstDay === body.firstDay && x.lastDay === body.lastDay; })[0];
