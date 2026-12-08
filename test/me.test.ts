@@ -123,7 +123,7 @@ describe('GET /api/me response', () => {
     const snap = await loadSnapshot(createFixtureSource(NOW, cfg.timeZone), cfg);
     const owner = row({ id: 9, name: 'Owner', isAdmin: true, isOwner: true, lastSeenAt: '2026-01-15T13:00:00.000Z', subscriptionCount: 1 });
     const staff = row({ id: 4, name: 'Staffer', isAdmin: true });
-    const plainLeader = row({ id: 5, name: 'Ava', hasLink: false, coordinatorOf: ['Service Team', '4', 'No Such Queue', 'Not Interested'] });
+    const plainLeader = row({ id: 5, name: 'Ava', hasLink: false, coordinatorOf: ['Service Team', '4', 'No Such Queue', 'DONE- do not move here unless you have left a note'] });
     const leaders = [owner, staff, plainLeader];
     const me = buildMe({ config: cfg, snapshot: snap, leader: owner, leaders, now: NOW });
     expect(me.admin!.byLeader.length).toBeGreaterThan(1);
@@ -190,7 +190,9 @@ describe('admin.queues (the Follow-ups tab groups by these, in this order)', () 
     const staff = row({ id: 9, name: 'Owner', isAdmin: true, isOwner: true });
     const queues = buildMe({ config: cfg, snapshot: snap, leader: staff, leaders: [staff], now: NOW }).admin!.queues;
     expect(queues.map((q) => q.name)).toEqual(snap.queues.map((q) => q.name));
-    expect(JSON.stringify(queues)).not.toMatch(/Not Interested|DONE/);
+    expect(JSON.stringify(queues)).not.toMatch(/DONE/);
+    // Not Interested stopped being excluded on 2026-12-08 (decision 14): it is listed like any queue.
+    expect(queues.map((q) => q.name)).toContain('Not Interested');
     // A listed queue need not have anyone waiting (the app then names it in "Nothing waiting in").
     expect(adminQueues(row({ id: 1, name: 'Quinn', isAdmin: true }))!.map((q) => q.id)).toContain('q1');
   });

@@ -90,7 +90,7 @@ The job sends the person's one push when either fired, built from the full count
 
 ## Config (`config/holy-nudge.config.json`)
 
-`processId` ("37"), `excludedQueues` (names: the "DONE- do not move here unless you have left a note" queue and "Not Interested"; welcome-email queues need no exclusion since all Done), `timeZone`, `morningHour` (8), `followUpDays` (7), `firstTextHours` (72), `dataSource` ("fixture" | "pushpay"), `audience` ("staff" | "everyone", default "staff"; who real data is released to, decision 25), `chmsBaseUrl` for deep links (`https://wildwood.ccbchurch.com`).
+`processId` ("37"), `excludedQueues` (names: the "DONE- do not move here unless you have left a note" queue; welcome-email queues need no exclusion since all Done), `timeZone`, `morningHour` (8), `followUpDays` (7), `firstTextHours` (72), `dataSource` ("fixture" | "pushpay"), `audience` ("staff" | "everyone", default "staff"; who real data is released to, decision 25), `chmsBaseUrl` for deep links (`https://wildwood.ccbchurch.com`).
 
 ## D1 tables
 

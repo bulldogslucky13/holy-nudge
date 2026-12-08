@@ -74,10 +74,10 @@ Each entry says what was decided, why, and where it is enforced. No real people'
 - **Decision:** A person who is staff and a coordinator sees every queue. The coordinator mark is kept so the Team tab shows what they coordinate.
 - **Where:** `src/api/me.ts`. Decided 2026-11-19.
 
-### 14. The DONE and Not Interested queues are ignored
-- **Decision:** Queues listed in `excludedQueues` are dropped before anything is counted or shown.
-- **Why:** Nobody in them is waiting on follow-up.
-- **Where:** `config/holy-nudge.config.json`, `filterExcludedQueues` in `src/core/behind.ts`.
+### 14. The DONE queue is ignored; Not Interested is not
+- **Decision:** Queues listed in `excludedQueues` are dropped before anything is counted or shown. Only the DONE queue is listed. Not Interested was listed until 2026-12-08 and is now an ordinary queue, with its own coordinator, like Interested and Maybe Interested?: a student left there with an open status shows up and nudges by the normal rules (15 to 19).
+- **Why:** Not Interested, Interested and Maybe Interested? have been cleaned up in Lead and hold no open students, so anything open that lands in them is a real card for their coordinator to deal with. DONE still holds several hundred cards that were never marked Done in Lead; showing them would bury the real follow-ups and nudge leaders about students nobody should chase. DONE is ignored for now and is to be looked at again.
+- **Where:** `config/holy-nudge.config.json`, `filterExcludedQueues` in `src/core/behind.ts`. Changed 2026-12-08.
 
 ## When nudges go out
 
