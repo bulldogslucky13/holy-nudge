@@ -57,6 +57,8 @@ describe('/api/me while not live', () => {
       applyMatches: vi.fn(async () => {
         throw new Error('no matching for non-staff');
       }),
+      // Not about any student: everyone is told whether nudges are quiet (docs/DECISIONS.md, 30).
+      nudgeSettings: vi.fn(async () => ({ paused: false, breaks: [] })),
     };
     let sawBehind = 0;
     for (const [chmsId, name] of people) {
@@ -75,6 +77,7 @@ describe('/api/me while not live', () => {
         live: false,
         behind: [],
         upcoming: [],
+        nudges: { quiet: false, reason: null, backOn: null },
         generatedAt: '2026-01-15T14:00:00Z',
       });
       expect('admin' in r.me).toBe(false);

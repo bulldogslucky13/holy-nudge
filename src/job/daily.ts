@@ -1,11 +1,13 @@
 // The daily job: load -> sync and match leader rows -> compute behind -> decide who is due a push this
-// morning (something new or overdue) -> one push per person -> record the run.
+// morning (something new or overdue) -> one push per person -> record the run. On a quiet morning (a planned
+// break, or nudges paused by hand: docs/DECISIONS.md, 30) everything still runs except the nudge pushes.
 import { ChmsNotConfiguredError } from '../chms/oauth';
 import { IncompleteDataError } from '../chms/pushpay';
 import { isReconnectNeeded } from '../chms/tokens';
+import { noBreaksPlannedReminderDue, quietReason } from '../core/breaks';
 import { computeNudges, FIRST_RUN_LOOKBACK_MS, isNewSinceLastRun, isOverdue, isPastFirstText, ownTriggered, summaryTriggered, type RunWindow } from '../core/behind';
 import { isLive, leaderAccess } from '../core/config';
-import { HOUR_MS } from '../core/time';
+import { HOUR_MS, zonedDate } from '../core/time';
 import { errorClassName } from '../core/errors';
 import type { DataSource, HolyNudgeConfig } from '../core/types';
 import type { JobRunSummary, Store } from '../db';
@@ -82,6 +84,11 @@ export async function runDailyJob(deps: JobDeps): Promise<JobOutcome> {
     // On sample data the people seen are invented: they get no leader rows (docs/DECISIONS.md, 22).
     const leadersMatched = isLive(config) ? await syncLeaders(store, people) : 0;
     const rows = await store.listLeaders();
+    // A planned break today, or every nudge paused by hand: Lead is still read above (so the token keeps rotating and
+    // a lost connection is still found and alerted), and the run is recorded, but nobody is nudged.
+    const settings = await store.nudgeSettings();
+    const today = zonedDate(now, config.timeZone);
+    const quiet = quietReason(settings, today);
     const byChms = new Map(rows.filter((r) => r.chmsIndividualId).map((r) => [r.chmsIndividualId!, r]));
 
     // "New" means entered a queue after the start of the last successful daily run (this run is still
@@ -116,6 +123,8 @@ export async function runDailyJob(deps: JobDeps): Promise<JobOutcome> {
     let skippedNothingNewOrOverdue = 0;
     /** People whose push was due but reached none of their devices (temporary failure): retried next run. */
     let undelivered = 0;
+    /** People whose push was due this morning but held back because nudges are quiet (a break or the hand pause). */
+    let quietHeld = 0;
 
     // Who may be nudged at all (docs/DECISIONS.md, 22 and 25): on sample data only the owner; on real data
     // staff only until the audience is "everyone". Own-students pushes and both kinds of summary follow it.
@@ -164,6 +173,10 @@ export async function runDailyJob(deps: JobDeps): Promise<JobOutcome> {
         skippedNothingNewOrOverdue++;
         continue;
       }
+      if (quiet) {
+        quietHeld++;
+        continue;
+      }
       const payload =
         mine > 0 && waiting > 0
           ? combinedPayload(mine, waiting, counts!.unassigned, row.isAdmin ? 'all' : 'yours')
@@ -184,8 +197,18 @@ export async function runDailyJob(deps: JobDeps): Promise<JobOutcome> {
       if (mine > 0 && waiting > 0) combinedNudged++;
     }
 
+    // The first morning after a break with no later break planned: one reminder to the owner (fixed wording).
+    // Never fails the run: the nudges have gone out, and a missed reminder costs nothing but a day.
+    let breakReminderSent = 0;
+    if (noBreaksPlannedReminderDue(settings, today)) {
+      breakReminderSent = (await alertOwners(store, sender, 'no_breaks_planned', now).catch(() => emptyCounts())).sent;
+    }
+
     const summary: JobRunSummary = {
       forced: !!deps.force,
+      // Why nobody was nudged this morning ('break' or 'paused'), or null. A quiet run does not move the "new"
+      // window (Store.lastSuccessfulRunStart), so students who arrive while nudges are quiet are new when they return.
+      quiet,
       queues: snapshot.queues.length,
       entries: snapshot.entries.length,
       leadersSeen: people.length,
@@ -206,6 +229,8 @@ export async function runDailyJob(deps: JobDeps): Promise<JobOutcome> {
       subscriptionsRemoved: delivery.removed,
       undelivered,
       retryFrom,
+      quietHeld,
+      breakReminderSent,
     };
     await store.finishJobRun(runId, true, summary, new Date());
     return { ran: true, summary };

@@ -59,7 +59,7 @@ export const NAME_MIN = 2;
 export const NAME_MAX = 60;
 
 // C0/C1 controls (tabs and newlines included), line/paragraph separators, zero-width and bidi-control characters.
-const BAD_NAME_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/;
+export const BAD_NAME_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/;
 
 /** Trim, collapse inner whitespace, NFC. Returns the cleaned name or the reason it is not acceptable. */
 export function cleanLeaderName(input: unknown): { name: string } | { error: Exclude<AddLeaderError, 'forbidden' | 'invalid_role' | 'name_taken'> } {

@@ -17,8 +17,11 @@
      (real data not connected yet): prelaunch (a non-staff leader, starts at onboarding; add &fake=1 to click through),
      prelaunch-off (non-staff, notifications not on: the "finish setting up" screen),
      prelaunch-done (non-staff, all set up: the "you're all set" screen), admin-sample (staff seeing sample data),
-     admin-nofree (staff, and no Lead person is free to match), reconnect (the Pushpay connection is lost: "We're reconnecting").
-     With admin or admin-sample, &tab=team opens the Team tab and &match=<leader id> opens that row's Lead chooser. */
+     admin-nofree (staff, and no Lead person is free to match), reconnect (the Pushpay connection is lost: "We're reconnecting"),
+     break and paused (a servant leader while nudges are on a break, or paused by hand: the calm line at the top),
+     admin-break and admin-paused (staff, the same). Breaks are made up, dated from today, and saves change them in memory.
+     With admin or admin-sample, &tab=team opens the Team tab and &match=<leader id> opens that row's Lead chooser;
+     &tab=settings opens Settings (staff). */
   var mock = isLocal ? query.get('mock') : null;
   var mockPrelaunch = mock === 'prelaunch' || mock === 'prelaunch-off' || mock === 'prelaunch-done';
   var sim = isLocal ? query.get('sim') : null; // onboarding situation overrides, localhost only
@@ -316,6 +319,46 @@
     return d.getFullYear() + '-' + mm + '-' + dd;
   }
 
+  /* Calendar days (YYYY-MM-DD) as the server counts them, worked on in UTC so the phone's own zone never shifts them. */
+  var WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+  function dayParts(iso) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
+    if (!m) return null;
+    var y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+    var t = new Date(Date.UTC(y, mo - 1, d));
+    if (t.getUTCFullYear() !== y || t.getUTCMonth() !== mo - 1 || t.getUTCDate() !== d) return null; // 2027-02-30
+    return { y: y, m: mo, d: d, t: t };
+  }
+
+  /* "Mon, Jan 18" */
+  function weekdayDate(iso) {
+    var p = dayParts(iso);
+    return p ? WEEKDAYS[p.t.getUTCDay()] + ', ' + MONTHS[p.m - 1] + ' ' + p.d : '';
+  }
+
+  function addDaysIso(iso, n) {
+    var p = dayParts(iso);
+    if (!p) return '';
+    return new Date(Date.UTC(p.y, p.m - 1, p.d + n)).toISOString().slice(0, 10);
+  }
+
+  function daysBetween(a, b) {
+    var pa = dayParts(a), pb = dayParts(b);
+    return pa && pb ? Math.round((pb.t - pa.t) / 86400000) : NaN;
+  }
+
+  /* "Dec 14 to Jan 17"; with the year once the break starts in a later year than today ("May 10 to Aug 15, 2027"). */
+  function rangeWords(first, last, today) {
+    var a = dayParts(first), b = dayParts(last), now = dayParts(today);
+    if (!a || !b) return '';
+    var yearly = !!now && (a.y > now.y || b.y > now.y + 1);
+    var one = function (p) { return MONTHS[p.m - 1] + ' ' + p.d; };
+    if (first === last) return one(a) + (yearly ? ', ' + a.y : '');
+    if (!yearly) return one(a) + ' to ' + one(b);
+    return a.y === b.y ? one(a) + ' to ' + one(b) + ', ' + b.y : one(a) + ', ' + a.y + ' to ' + one(b) + ', ' + b.y;
+  }
+
   function statusWords(status) {
     switch (status) {
       case 'NOT_STARTED':
@@ -433,9 +476,84 @@
 
   var mockAdded = []; // people "added" in a mock session (so a repeat name answers name_taken)
 
+  // Breaks and the hand pause (made up, dated from today so they never go stale). Saves in a mock session change these.
+  var mockToday = localIsoDate();
+  var mockOnBreak = mock === 'break' || mock === 'admin-break';
+  var mockSettings = {
+    paused: mock === 'paused' || mock === 'admin-paused',
+    breaks: mockOnBreak
+      ? [{ id: 1, name: 'Winter break', firstDay: addDaysIso(mockToday, -3), lastDay: addDaysIso(mockToday, 40) }]
+      : [{ id: 1, name: 'Winter break', firstDay: addDaysIso(mockToday, 6), lastDay: addDaysIso(mockToday, 40) }],
+  };
+  mockSettings.breaks.push(
+    { id: 2, name: 'Spring retreat', firstDay: addDaysIso(mockToday, 95), lastDay: addDaysIso(mockToday, 97) },
+    { id: 3, name: 'Summer break', firstDay: addDaysIso(mockToday, 160), lastDay: addDaysIso(mockToday, 250) }
+  );
+  var mockNextBreakId = 4;
+
+  /* What the server works out (src/core/breaks.ts, src/api/settings.ts), in miniature, for the mocks only. */
+  function mockBreakOn(day) {
+    return mockSettings.breaks.filter(function (b) { return b.firstDay <= day && day <= b.lastDay; })[0] || null;
+  }
+  function mockFirstBack(day) {
+    var d = day, b;
+    while ((b = mockBreakOn(d))) d = addDaysIso(b.lastDay, 1);
+    return d;
+  }
+  function mockNudges(staff) {
+    var today = mockToday;
+    var reason = mockSettings.paused ? 'paused' : mockBreakOn(today) ? 'break' : null;
+    var out = { quiet: !!reason, reason: reason, backOn: reason === 'break' ? mockFirstBack(today) : null };
+    if (!staff) return out;
+    var open = mockSettings.breaks
+      .filter(function (b) { return b.lastDay >= today; })
+      .sort(function (a, b) { return a.firstDay < b.firstDay ? -1 : a.firstDay > b.firstDay ? 1 : 0; });
+    var now = mockBreakOn(today);
+    var next = now ? null : open.filter(function (b) { return b.firstDay > today; })[0] || null;
+    var last = null, back = null;
+    if (!mockSettings.paused && now) back = mockFirstBack(today);
+    else if (!mockSettings.paused && next) {
+      last = addDaysIso(next.firstDay, -1);
+      back = mockFirstBack(next.firstDay);
+    }
+    out.settings = {
+      paused: mockSettings.paused,
+      breaks: open.map(function (b) {
+        return { id: b.id, name: b.name, firstDay: b.firstDay, lastDay: b.lastDay, when: b === now ? 'now' : b === next ? 'next' : null };
+      }),
+      lastNudgeDay: last,
+      nextNudgeDay: back,
+      today: today,
+    };
+    return out;
+  }
+
+  /* The server's checks (src/api/settings.ts cleanBreak and the overlap and limit rules), for mock saves. */
+  function mockSaveBreak(body, id) {
+    var name = String((body && body.name) || '').replace(/\s+/g, ' ').trim();
+    if (!name) return 'name_required';
+    if (Array.from(name).length > 40) return 'name_too_long';
+    if (!dayParts(body.firstDay) || !dayParts(body.lastDay)) return 'invalid_date';
+    if (body.firstDay > body.lastDay) return 'dates_reversed';
+    if (daysBetween(body.firstDay, body.lastDay) + 1 > 366) return 'break_too_long';
+    if (body.lastDay < mockToday) return 'break_over';
+    var others = mockSettings.breaks.filter(function (b) { return b.id !== id; });
+    if (others.some(function (b) { return b.firstDay <= body.lastDay && body.firstDay <= b.lastDay; })) return 'break_overlaps';
+    if (id === null && others.filter(function (b) { return b.lastDay >= mockToday; }).length >= 20) return 'too_many_breaks';
+    if (id === null) mockSettings.breaks.push({ id: mockNextBreakId++, name: name, firstDay: body.firstDay, lastDay: body.lastDay });
+    else {
+      var row = mockSettings.breaks.filter(function (b) { return b.id === id; })[0];
+      if (!row) return 'not_found';
+      row.name = name;
+      row.firstDay = body.firstDay;
+      row.lastDay = body.lastDay;
+    }
+    return null;
+  }
+
   function mockMe() {
     var manager = mock === 'manager'; // a queue coordinator who is not staff: their queues only, no link controls
-    var admin = mock === 'admin' || mock === 'admin-sample' || mock === 'admin-nofree' || manager;
+    var admin = mock === 'admin' || mock === 'admin-sample' || mock === 'admin-nofree' || mock === 'admin-break' || mock === 'admin-paused' || manager;
     var items = [
       mockItem('e1', 'q3', 'Outreach Team', 'NOT_STARTED', '2026-11-10', 7, 'Pat Example', '405-555-0101'),
       mockItem('e2', 'q4', 'Bible Study Hosts & Events Team', 'IN_PROCESS', '2026-11-14', 3, 'Rowan Placeholder', '405-555-0102'),
@@ -455,6 +573,7 @@
       live: !mockPrelaunch && mock !== 'admin-sample',
       behind: mock === 'empty' || mock === 'caughtup' || mockPrelaunch ? [] : items,
       upcoming: mock === 'empty' || mockPrelaunch ? [] : upcoming,
+      nudges: mockNudges(admin && !manager), // the settings are for staff only, never a coordinator
       generatedAt: new Date().toISOString(),
     };
     if (mockPrelaunch) return me; // the server sends no sample data to non-staff before launch
@@ -531,6 +650,23 @@
           return resolve({ url: location.origin + '/l/' + fake, self: !!row.isYou });
         }
         if (path === '/api/leader-revoke' && method === 'POST') return resolve({ ok: true });
+        if (/^\/api\/(nudges-pause|break-add|break-edit|break-delete)$/.test(path) && method === 'POST') {
+          var staffMock = mock === 'admin' || mock === 'admin-sample' || mock === 'admin-nofree' || mock === 'admin-break' || mock === 'admin-paused';
+          if (!staffMock) return reject(new ApiError(403, 'forbidden'));
+          var bad = null;
+          if (path === '/api/nudges-pause') {
+            if (typeof (body && body.paused) !== 'boolean') bad = 'invalid_value';
+            else mockSettings.paused = body.paused;
+          } else if (path === '/api/break-add') bad = mockSaveBreak(body, null);
+          else if (path === '/api/break-edit') bad = mockSaveBreak(body, body && body.id);
+          else {
+            var before = mockSettings.breaks.length;
+            mockSettings.breaks = mockSettings.breaks.filter(function (b) { return b.id !== (body && body.id); });
+            if (mockSettings.breaks.length === before) bad = 'not_found';
+          }
+          if (bad) return reject(new ApiError(bad === 'break_overlaps' || bad === 'too_many_breaks' ? 409 : bad === 'not_found' ? 404 : 400, bad));
+          return resolve({ ok: true, nudges: mockNudges(true) });
+        }
         if (path === '/api/leader-match' && method === 'POST') {
           var who = mockLeaders.filter(function (l) { return l.id === (body && body.leaderId); })[0];
           if (!who) return reject(new ApiError(404, 'not_found'));
@@ -742,11 +878,16 @@
     up: {}, // Mine, "Coming up this week": rows the viewer opened or closed by hand (entry id -> bool); memory only
     upPhone: {}, // entry id -> phone fetched on demand for a coming-up row (a string), or null once asked; memory only
     rfFailed: false, // the last tapped refresh failed: its note (text) shows under the header until one succeeds
+    // Settings (staff): which break's panel is open (a break id, 'new' for the add form, or null) and what is typed
+    // in it, so a re-render (a Refresh, the switch) never loses it; and whether the switch is waiting on the server.
+    brk: { open: null, name: '', first: '', last: '' },
+    swBusy: false,
+    swNote: '', // a failed switch change: its note shows under the switch until the next change
   };
   if (mock) {
     var mockTab = query.get('tab');
     if (mockTab === 'behind') mockTab = 'followups'; // the tab's old name still works in a mock link
-    if (mockTab === 'mine' || mockTab === 'unassigned' || mockTab === 'followups' || mockTab === 'team') S.tab = mockTab;
+    if (mockTab === 'mine' || mockTab === 'unassigned' || mockTab === 'followups' || mockTab === 'team' || mockTab === 'settings') S.tab = mockTab;
     var mockMatch = Number(query.get('match'));
     if (mockMatch > 0) {
       S.tab = 'team';
@@ -1464,13 +1605,17 @@
       parts.push(h('p', { class: 'muted small gap-top gap-bottom' }, 'You’re seeing sample data. Real students will appear once ChMS is connected.'));
     }
 
+    // Nudges on a break or paused: one calm line, for everyone, near the top.
+    parts.push(quietNote());
+
     if (me.admin) parts.push(tabBar());
 
-    var tab = me.admin ? S.tab : 'mine';
+    var tab = me.admin ? selectedTab() : 'mine';
     var view;
     if (tab === 'mine') view = mineView();
     else if (tab === 'unassigned') view = unassignedView();
     else if (tab === 'followups') view = followUpsView();
+    else if (tab === 'settings') view = settingsView();
     else view = teamView();
     view.classList.add('tab-panel'); // fades in on a tab change (render)
     parts.push(view);
@@ -1523,6 +1668,7 @@
       { id: 'followups', label: 'Follow-ups', n: null },
       { id: 'team', label: 'Team', n: null }, // no count: the number of people without notifications read as a team size
     ];
+    if (nudgeSettings()) tabs.push({ id: 'settings', label: 'Settings', n: null }); // staff only
     return h(
       'div',
       { class: 'tabs', role: 'tablist' },
@@ -1533,7 +1679,7 @@
             class: 'tab',
             type: 'button',
             role: 'tab',
-            'aria-selected': S.tab === t.id ? 'true' : 'false',
+            'aria-selected': selectedTab() === t.id ? 'true' : 'false',
             onclick: function () {
               S.tab = t.id;
               render();
@@ -1544,6 +1690,11 @@
         );
       })
     );
+  }
+
+  /* Settings is for staff only: anyone else asking for it (an old mock link) gets Mine. */
+  function selectedTab() {
+    return S.tab === 'settings' && !nudgeSettings() ? 'mine' : S.tab;
   }
 
   function revealSelectedTab() {
@@ -2611,6 +2762,428 @@
     }
     var plain = ok ? 'Matched to Lead' : 'Not matched to Lead';
     return [joiner, h('span', { class: 'match-icon' + (ok ? '' : ' none'), role: 'img', 'aria-label': plain, title: plain }, glyph)];
+  }
+
+  /* ---------------------------------------------------------------- nudges on a break or paused (everyone) */
+
+  /* The staff settings block from the server (nudges.settings), or null for everyone else. */
+  function nudgeSettings() {
+    var n = S.me && S.me.nudges;
+    return n && n.settings ? n.settings : null;
+  }
+
+  /* What the last main render showed in Settings and the quiet line, so only a real change animates (a Refresh or a
+     tab change that shows the same thing must not replay anything). */
+  var shownNudges = { quiet: null, schedule: null, when: {} };
+
+  function quietText() {
+    var n = S.me.nudges;
+    if (!n || !n.quiet) return '';
+    return n.reason === 'break' && n.backOn
+      ? 'Nudges are on break until ' + weekdayDate(n.backOn) + '. Your list is still here.'
+      : 'Nudges are paused for now. Your list is still here.';
+  }
+
+  /* One calm line when no morning nudge goes out: not a warning, the list is still there. It arrives with the screen
+     (screen-in); appearing later (staff just paused) it grows in like a drawer, and a new wording fades in. */
+  function quietNote() {
+    var text = quietText();
+    var before = shownNudges.quiet;
+    shownNudges.quiet = text;
+    if (!text) return null;
+    var p = h('p', { class: 'quiet-note' + (before && before !== text ? ' appear' : '') }, text);
+    return h('div', { class: 'drawer-panel quiet-wrap' + (before === '' ? ' grow-in' : '') }, p);
+  }
+
+  /* ---------------------------------------------------------------- settings (staff): the switch and the breaks */
+
+  /* What will happen, in plain words: one or two short sentences (each on its own line, so a date never breaks). */
+  function scheduleWords(st) {
+    if (st.paused) return ['Nudges are off until you turn them back on.'];
+    if (st.nextNudgeDay && st.lastNudgeDay) {
+      var last = st.lastNudgeDay === st.today ? 'Last nudge today.' : 'Last nudge ' + weekdayDate(st.lastNudgeDay) + '.';
+      return [last, 'Next nudge ' + weekdayDate(st.nextNudgeDay) + '.'];
+    }
+    if (st.nextNudgeDay) return ['Nudges are on a break.', 'Next nudge ' + weekdayDate(st.nextNudgeDay) + '.'];
+    return ['Nudges go out every morning.', 'No breaks planned.'];
+  }
+
+  function settingsErrorWords(e) {
+    var code = e instanceof ApiError ? e.code : '';
+    if (code === 'forbidden') return 'Only staff can change nudge settings.';
+    if (code === 'rate_limited' || (e instanceof ApiError && e.status === 429)) return 'That’s a lot of changes. Give it a few minutes and try again.';
+    if (code === 'not_found') return 'We couldn’t find that break any more. Try Refresh.';
+    return 'That didn’t go through. Please check your connection and try again.';
+  }
+
+  /* A change the server accepted: it answers with the fresh nudges block, so nothing else needs to load. What is about
+     to change on screen (the summary, a Now or Next chip that moves) fades out now, so the redraw that follows (after
+     a panel has shrunk or the switch has slid) fades the new one in: a cross-fade, never a jump. */
+  function takeNudges(res) {
+    if (!res || !res.nudges) return;
+    S.me.nudges = res.nudges;
+    var st = nudgeSettings();
+    if (!st) return;
+    var sched = document.getElementById('nudge-schedule');
+    if (sched && scheduleWords(st).join(' ') !== shownNudges.schedule) sched.classList.add('fade-away');
+    var when = {};
+    st.breaks.forEach(function (b) { when[b.id] = b.when; });
+    Array.prototype.forEach.call(document.querySelectorAll('.brk-when'), function (chip) {
+      var id = Number(String(chip.parentNode.id).replace('brk-row-', ''));
+      if (when[id] !== shownNudges.when[id]) chip.classList.add('fade-away');
+    });
+  }
+
+  function settingsView() {
+    var st = nudgeSettings();
+    return h(
+      'div',
+      {},
+      h('div', { class: 'hello' }, h('h2', {}, 'Settings'), h('p', { class: 'muted' }, 'Choose when morning nudges go out. The app and everyone’s lists keep working.')),
+      nudgesSection(st),
+      breaksSection(st)
+    );
+  }
+
+  function nudgesSection(st) {
+    var on = !st.paused;
+    var sw = h(
+      'button',
+      {
+        class: 'switch',
+        id: 'nudge-switch',
+        type: 'button',
+        role: 'switch',
+        'aria-checked': on ? 'true' : 'false',
+        'aria-labelledby': 'nudge-switch-label',
+        'aria-describedby': 'nudge-schedule',
+        disabled: S.swBusy,
+        'aria-busy': S.swBusy ? 'true' : null,
+      },
+      h('span', { class: 'switch-thumb', 'aria-hidden': 'true' })
+    );
+    var note = h('p', { class: 'status-line small err set-note' + (takeEnter('sw-note') ? ' appear' : ''), role: 'status' }, S.swNote);
+    // The plain summary fades in when what it says has changed (the switch, a saved break), never on a plain re-render.
+    var lines = scheduleWords(st);
+    var changed = shownNudges.schedule !== null && shownNudges.schedule !== lines.join(' ');
+    shownNudges.schedule = lines.join(' ');
+    sw.addEventListener('click', function () {
+      if (S.swBusy) return;
+      var turnOff = sw.getAttribute('aria-checked') === 'true';
+      var go = function () { setPaused(turnOff, sw); };
+      if (!turnOff) return go(); // turning them back on needs no confirming
+      confirmDialog({
+        title: 'Turn off all nudges?',
+        body: 'Nobody gets a morning nudge until you turn them back on. The app and everyone’s lists keep working.',
+        confirmLabel: 'Turn off',
+        cancelLabel: 'Keep them on',
+      }).then(function (ok) {
+        if (ok) go();
+      });
+    });
+    return h(
+      'section',
+      { class: 'set-group', 'aria-labelledby': 'set-nudges-title' },
+      h('h3', { class: 'set-label', id: 'set-nudges-title' }, 'Nudges'),
+      h(
+        'div',
+        { class: 'set-card' },
+        h(
+          'div',
+          { class: 'set-row' },
+          h('span', { class: 'set-row-text' }, h('span', { class: 'set-row-name', id: 'nudge-switch-label' }, 'All nudges'), h('span', { class: 'muted small' }, 'Every morning, for everyone')),
+          sw
+        ),
+        h('p', { class: 'set-status' + (changed ? ' appear' : ''), id: 'nudge-schedule' }, lines.map(function (line) { return h('span', {}, line + ' '); }))
+      ),
+      note
+    );
+  }
+
+  /* Flip the switch at once (it slides), then ask the server; a refusal puts it back and says why. */
+  function setPaused(paused, sw) {
+    S.swBusy = true;
+    S.swNote = '';
+    sw.setAttribute('aria-checked', paused ? 'false' : 'true');
+    sw.setAttribute('aria-busy', 'true');
+    var note = document.querySelector('.set-note');
+    if (note) note.textContent = '';
+    // The thumb is sliding now: redraw no sooner than it lands, so a quick answer never cuts it short.
+    var slid = new Promise(function (resolve) { setTimeout(resolve, reducedMotion() ? 0 : MOTION.base); });
+    var call = api('/api/nudges-pause', { method: 'POST', body: { paused: paused } })
+      .then(function (res) {
+        takeNudges(res);
+        announce(paused ? 'All nudges are off.' : 'Nudges are back on.');
+      })
+      .catch(function (e) {
+        if (e instanceof ApiError && e.status === 401) {
+          S.swBusy = false;
+          S.view = 'invalid';
+          return render();
+        }
+        S.swNote = settingsErrorWords(e);
+        markEnter('sw-note');
+      });
+    // After the answer, give what is fading out (takeNudges) its moment before the redraw fades the new in.
+    var faded = call.then(function () {
+      return new Promise(function (resolve) { setTimeout(resolve, reducedMotion() ? 0 : MOTION.fast); });
+    });
+    Promise.all([faded, slid]).then(function () {
+      if (S.view !== 'main') return;
+      S.swBusy = false;
+      var finish = function () {
+        renderInPlace();
+        var again = document.getElementById('nudge-switch');
+        if (again) again.focus({ preventScroll: true });
+      };
+      // The quiet line is going away (nudges back on): let it shrink shut first, like a closing drawer.
+      var wrap = document.querySelector('.quiet-wrap');
+      if (wrap && !quietText()) shrinkThen(wrap, finish);
+      else finish();
+    });
+  }
+
+  function breaksSection(st) {
+    var open = S.brk.open;
+    var rows = st.breaks.map(function (b) { return breakRow(b, st); });
+    var list = rows.length
+      ? h('ul', { class: 'brk-list' }, rows)
+      : h('p', { class: 'muted small brk-empty' }, 'No breaks planned yet.');
+    var add;
+    if (open === 'new') {
+      add = openingPanel(h('div', { class: 'panel brk-new' }, h('h3', {}, 'Add a break'), breakForm(null, st)), 'brk-new');
+    } else {
+      add = h('div', { class: 'add-closed' }, h('button', { class: 'btn small-btn', id: 'brk-add', type: 'button', onclick: function () { openBreak(null); } }, 'Add a break'));
+    }
+    return h(
+      'section',
+      { class: 'set-group', 'aria-labelledby': 'set-breaks-title' },
+      h('h3', { class: 'set-label', id: 'set-breaks-title' }, 'Breaks'),
+      h('p', { class: 'muted small set-sub' }, 'No nudges go out on these days, for anyone. Plan each one when you know the dates.'),
+      list,
+      add
+    );
+  }
+
+  function breakRow(b, st) {
+    var open = S.brk.open === b.id;
+    // The Now or Next chip fades in where it has just moved to (an edit or a new break changed which one is next).
+    var whenMoved = Object.prototype.hasOwnProperty.call(shownNudges.when, b.id) && shownNudges.when[b.id] !== b.when;
+    shownNudges.when[b.id] = b.when;
+    var panelId = 'brk-panel-' + b.id;
+    var btn = h(
+      'button',
+      {
+        class: 'brk-row',
+        id: 'brk-row-' + b.id,
+        type: 'button',
+        'aria-expanded': open ? 'true' : 'false',
+        'aria-controls': open ? panelId : null,
+        onclick: function () {
+          if (S.brk.open === b.id) closeBreak();
+          else openBreak(b);
+        },
+      },
+      h('span', { class: 'brk-main' }, h('span', { class: 'brk-name' }, b.name), h('span', { class: 'brk-dates' }, rangeWords(b.firstDay, b.lastDay, st.today))),
+      b.when ? h('span', { class: 'chip accent brk-when' + (whenMoved ? ' appear' : '') }, b.when === 'now' ? 'Now' : 'Next') : null,
+      h('span', { class: 'fu-chevron', 'aria-hidden': 'true' })
+    );
+    // A break just added grows in (the row has no padding of its own, so its height can start at 0).
+    var grow = takeEnter('brk-row-' + b.id);
+    return h('li', { class: 'brk-item' + (open ? ' open' : '') + (grow ? ' grow-in' : '') }, btn, open ? openingPanel(h('div', { id: panelId }, breakForm(b, st)), 'brk-' + b.id) : null);
+  }
+
+  /* Open a break's panel (or the empty one for a new break), with what it holds now. One panel at a time. */
+  function openBreak(b) {
+    var key = b ? b.id : 'new';
+    var other = S.brk.open !== null && S.brk.open !== key ? document.getElementById('brk-form') : null;
+    if (other) {
+      // Another panel is open: it shrinks shut first, then this one grows open (never two moving at once).
+      S.brk = { open: null, name: '', first: '', last: '' };
+      return closePanel(other, function () { openBreak(b); });
+    }
+    if (S.brk.open !== key) markEnter('brk-' + key);
+    S.brk = b ? { open: b.id, name: b.name, first: b.firstDay, last: b.lastDay } : { open: 'new', name: '', first: '', last: '' };
+    renderInPlace();
+    var el = document.getElementById('brk-name');
+    if (el) el.focus({ preventScroll: !b });
+  }
+
+  /* Shut the open panel, then put focus back on what opened it. */
+  function closeBreak(focusId) {
+    var was = S.brk.open;
+    var form = document.getElementById('brk-form');
+    S.brk = { open: null, name: '', first: '', last: '' };
+    closePanel(form, function () {
+      renderInPlace();
+      var back = document.getElementById(focusId || (was === 'new' ? 'brk-add' : 'brk-row-' + was));
+      if (back) back.focus({ preventScroll: true });
+    });
+  }
+
+  /* The same checks the server makes (src/api/settings.ts), so most mistakes are said at once. Returns a code or null. */
+  function checkBreak(d, st, id) {
+    var name = d.name.replace(/\s+/g, ' ').trim();
+    if (!name) return { code: 'name_required' };
+    if (Array.from(name).length > 40) return { code: 'name_too_long' };
+    if (!dayParts(d.first) || !dayParts(d.last)) return { code: 'invalid_date' };
+    if (d.first > d.last) return { code: 'dates_reversed' };
+    if (daysBetween(d.first, d.last) + 1 > 366) return { code: 'break_too_long' };
+    if (d.last < st.today) return { code: 'break_over' };
+    var clash = st.breaks.filter(function (b) { return b.id !== id && b.firstDay <= d.last && d.first <= b.lastDay; })[0];
+    if (clash) return { code: 'break_overlaps', clash: clash };
+    return null;
+  }
+
+  function breakErrorWords(code, clash, st) {
+    if (code === 'name_required') return 'Give the break a name first.';
+    if (code === 'name_too_long') return 'That name is a bit long. Please keep it to 40 characters.';
+    if (code === 'invalid_name') return 'That name has a character we can’t use. Please type it again.';
+    if (code === 'invalid_date') return 'Choose the first and the last quiet day.';
+    if (code === 'dates_reversed') return 'The last quiet day comes before the first one. Swap them around and try again.';
+    if (code === 'break_too_long') return 'A break can be up to a year long. Try a shorter one.';
+    if (code === 'break_over') return 'Those days have already passed. Choose days from today on.';
+    if (code === 'too_many_breaks') return 'That’s plenty of breaks planned already. Delete one you don’t need, then add this one.';
+    if (code === 'break_overlaps') {
+      return clash
+        ? 'That overlaps ' + clash.name + ' (' + rangeWords(clash.firstDay, clash.lastDay, st.today) + '). Choose days that don’t share a morning with it.'
+        : 'That overlaps another break. Choose days that don’t share a morning with it.';
+    }
+    return null;
+  }
+
+  /* "No nudges Dec 14 to Jan 17 (35 mornings). Back Mon, Jan 18." while the days make sense; nothing otherwise. */
+  function breakPreview(d, st) {
+    if (!dayParts(d.first) || !dayParts(d.last) || d.first > d.last) return '';
+    var n = daysBetween(d.first, d.last) + 1;
+    return 'No nudges ' + rangeWords(d.first, d.last, st.today) + ' (' + n + ' ' + plural(n, 'morning', 'mornings') + '). Back ' + weekdayDate(addDaysIso(d.last, 1)) + '.';
+  }
+
+  function breakForm(b, st) {
+    var id = b ? b.id : null;
+    var d = S.brk;
+    var statusEl = h('p', { class: 'status-line small', role: 'status' });
+    var preview = h('p', { class: 'small brk-preview', 'aria-live': 'polite' }, breakPreview(d, st));
+    var nameIn = h('input', { class: 'text-input', id: 'brk-name', name: 'break-name', type: 'text', maxlength: '40', autocomplete: 'off', autocapitalize: 'sentences', enterkeyhint: 'next', placeholder: 'Christmas break' });
+    nameIn.value = d.name;
+    var firstIn = h('input', { class: 'text-input', id: 'brk-first', name: 'break-first', type: 'date', 'aria-describedby': 'brk-help' });
+    firstIn.value = d.first;
+    var lastIn = h('input', { class: 'text-input', id: 'brk-last', name: 'break-last', type: 'date', 'aria-describedby': 'brk-help' });
+    lastIn.value = d.last;
+    function sync() {
+      S.brk.name = nameIn.value;
+      S.brk.first = firstIn.value;
+      S.brk.last = lastIn.value;
+      preview.textContent = breakPreview(S.brk, st);
+    }
+    [nameIn, firstIn, lastIn].forEach(function (el) {
+      el.addEventListener('input', sync);
+      el.addEventListener('change', sync);
+    });
+    // A first day picked with no last day yet: offer the same month on the last day's calendar.
+    firstIn.addEventListener('change', function () {
+      if (firstIn.value) lastIn.min = firstIn.value;
+    });
+    if (d.first) lastIn.min = d.first;
+
+    function fail(msg) {
+      statusEl.className = 'status-line small err';
+      void statusEl.offsetWidth; // restart the fade when the same line changes again
+      statusEl.className = 'status-line small err appear';
+      statusEl.textContent = msg;
+    }
+
+    var saveBtn = h('button', { class: 'btn small-btn primary', type: 'submit' }, b ? 'Save' : 'Add break');
+    var cancelBtn = h('button', { class: 'btn small-btn link', type: 'button', onclick: function () { closeBreak(); } }, 'Cancel');
+    var deleteBtn = b ? h('button', { class: 'btn small-btn link warn brk-delete', type: 'button' }, 'Delete') : null;
+    if (deleteBtn) {
+      deleteBtn.addEventListener('click', function () {
+        confirmDialog({
+          title: 'Delete ' + b.name + '?',
+          body: 'Nudges will go out as usual on those days.',
+          confirmLabel: 'Delete break',
+          cancelLabel: 'Keep it',
+          danger: true,
+        }).then(function (ok) {
+          if (!ok) return;
+          busy(true);
+          statusEl.className = 'status-line small';
+          statusEl.textContent = 'Deleting…';
+          api('/api/break-delete', { method: 'POST', body: { id: b.id } })
+            .then(function (res) {
+              takeNudges(res);
+              announce(b.name + ' deleted.');
+              // The whole row (with its open panel) shrinks shut, then the list is redrawn without it.
+              var row = document.getElementById('brk-row-' + b.id);
+              S.brk = { open: null, name: '', first: '', last: '' };
+              shrinkThen(row && row.closest('.brk-item'), function () {
+                renderInPlace();
+                var back = document.getElementById('brk-add');
+                if (back) back.focus({ preventScroll: true });
+              });
+            })
+            .catch(failed);
+        });
+      });
+    }
+    function busy(on) {
+      saveBtn.disabled = on;
+      if (deleteBtn) deleteBtn.disabled = on;
+    }
+    function failed(e) {
+      if (e instanceof ApiError && e.status === 401) {
+        S.view = 'invalid';
+        return render();
+      }
+      busy(false);
+      var code = e instanceof ApiError ? e.code : '';
+      var clash = code === 'break_overlaps' ? (checkBreak(S.brk, st, id) || {}).clash : null;
+      fail(breakErrorWords(code, clash, st) || settingsErrorWords(e));
+    }
+
+    var form = h(
+      'form',
+      { class: 'brk-form', id: 'brk-form', novalidate: true },
+      h('label', { class: 'field-label', for: 'brk-name' }, 'Name'),
+      nameIn,
+      h(
+        'div',
+        { class: 'brk-days' },
+        h('div', { class: 'date-field' }, h('label', { class: 'field-label', for: 'brk-first' }, 'First quiet day'), firstIn),
+        h('div', { class: 'date-field' }, h('label', { class: 'field-label', for: 'brk-last' }, 'Last quiet day'), lastIn)
+      ),
+      h('p', { class: 'muted small', id: 'brk-help' }, 'The first day is the first morning with no nudge. The last day is the last morning with no nudge. Nudges come back the morning after.'),
+      preview,
+      h('div', { class: 'brk-btns' }, saveBtn, cancelBtn, deleteBtn),
+      statusEl
+    );
+    form.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        closeBreak();
+      }
+    });
+    form.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      sync();
+      var bad = checkBreak(S.brk, st, id);
+      if (bad) return fail(breakErrorWords(bad.code, bad.clash, st));
+      var body = { name: S.brk.name.replace(/\s+/g, ' ').trim(), firstDay: S.brk.first, lastDay: S.brk.last };
+      if (b) body.id = b.id;
+      busy(true);
+      statusEl.className = 'status-line small';
+      statusEl.textContent = 'Saving…';
+      api(b ? '/api/break-edit' : '/api/break-add', { method: 'POST', body: body })
+        .then(function (res) {
+          takeNudges(res);
+          announce(body.name + ' saved.');
+          var saved = (nudgeSettings() ? nudgeSettings().breaks : []).filter(function (x) { return x.firstDay === body.firstDay && x.lastDay === body.lastDay; })[0];
+          if (saved && !b) markEnter('brk-row-' + saved.id); // a new row grows in as the add panel shrinks away
+          closeBreak(saved ? 'brk-row-' + saved.id : null);
+        })
+        .catch(failed);
+    });
+    return form;
   }
 
   function footer() {

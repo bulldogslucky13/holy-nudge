@@ -28,7 +28,7 @@ vi.mock('../src/chms/index', async (orig) => {
 });
 
 const HOST = 'https://holynudge.cameronbristol.xyz';
-const MIGRATIONS = ['migrations/0001_init.sql', 'migrations/0002_oauth.sql', 'migrations/0003_link_tokens.sql', 'migrations/0004_lead_match.sql', 'migrations/0005_queue_coordinators.sql'];
+const MIGRATIONS = ['migrations/0001_init.sql', 'migrations/0002_oauth.sql', 'migrations/0003_link_tokens.sql', 'migrations/0004_lead_match.sql', 'migrations/0005_queue_coordinators.sql', 'migrations/0007_nudge_breaks.sql'];
 const KEYS = { p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', auth: 'BTBZMqHH6r4Tts7J_aSIgg' };
 
 let t: TestD1;
@@ -373,7 +373,7 @@ describe('GET /api/me before real data is connected (fixture)', () => {
       expect(body.behind).toEqual([]);
       expect(body.leader.isAdmin).toBe(false);
       expect('admin' in body).toBe(false);
-      expect(Object.keys(body).sort()).toEqual(['behind', 'generatedAt', 'leader', 'live', 'upcoming']);
+      expect(Object.keys(body).sort()).toEqual(['behind', 'generatedAt', 'leader', 'live', 'nudges', 'upcoming']);
     }
     // Pre-launch callers do not make staff-style row creation happen either.
     expect(t.sqlite.prepare('SELECT COUNT(*) AS n FROM leaders').get()).toEqual({ n: 5 });

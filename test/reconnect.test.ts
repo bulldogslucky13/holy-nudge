@@ -30,7 +30,7 @@ vi.mock('../src/push/sender', async (orig) => {
 const HOST = 'https://holynudge.example.com';
 const MIGRATIONS = [
   'migrations/0001_init.sql', 'migrations/0002_oauth.sql', 'migrations/0003_link_tokens.sql',
-  'migrations/0004_lead_match.sql', 'migrations/0005_queue_coordinators.sql', 'migrations/0006_oauth_refresh_log.sql',
+  'migrations/0004_lead_match.sql', 'migrations/0005_queue_coordinators.sql', 'migrations/0006_oauth_refresh_log.sql', 'migrations/0007_nudge_breaks.sql',
 ];
 const ENV = { CHMS_CLIENT_ID: 'client-id-x', CHMS_CLIENT_SECRET: 'client-secret-x', CHMS_API_HOST: 'https://api.test', TOKEN_ENC_KEY: TEST_TOKEN_KEY };
 const tok = {

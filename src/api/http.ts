@@ -65,6 +65,8 @@ export const RATE_LIMITS = {
   'test-push': { max: 5, windowMs: 10 * 60 * 1000 },
   /** Staff minting or turning off links, adding leaders, and matching leaders to Lead people. */
   links: { max: 30, windowMs: 10 * 60 * 1000 },
+  /** Staff pausing nudges and adding, changing or deleting breaks (docs/DECISIONS.md, 30). */
+  settings: { max: 30, windowMs: 10 * 60 * 1000 },
 } as const;
 
 export type RateBucket = keyof typeof RATE_LIMITS;
