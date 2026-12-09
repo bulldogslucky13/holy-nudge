@@ -3,7 +3,7 @@ import { createD1Store, hashToken } from '../src/db';
 import { readText } from './files';
 import { createTestD1 } from './sqlite-d1';
 
-const MIGRATIONS = ['migrations/0001_init.sql', 'migrations/0002_oauth.sql', 'migrations/0003_link_tokens.sql', 'migrations/0004_lead_match.sql', 'migrations/0005_queue_coordinators.sql'];
+const MIGRATIONS = ['migrations/0001_init.sql', 'migrations/0002_oauth.sql', 'migrations/0003_link_tokens.sql', 'migrations/0004_lead_match.sql', 'migrations/0005_queue_coordinators.sql', 'migrations/0007_nudge_breaks.sql'];
 
 describe('D1 store: upsertLeaders', () => {
   it('adds unknown people WITHOUT a link, renames plain leaders, and keeps hand-given admin/owner names and links', async () => {

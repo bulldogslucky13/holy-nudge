@@ -10,7 +10,7 @@ All on Cloudflare's free plan:
 
 - **Pages project `holy-nudge`**: the PWA (`public/`) and API (`functions/`). Production branch `master`. Live at https://holynudge.cameronbristol.xyz (also https://holy-nudge.pages.dev).
 - **Worker `holy-nudge-cron`** (`cron-worker/`): the daily job. Cron fires at 13:00 and 14:00 UTC; the job runs only when it is `morningHour` in `America/Chicago`, so it is 8am Central all year.
-- **D1 database `holy-nudge`**: leaders (with only a hash of each link token), push subscriptions, the Pushpay tokens (encrypted), job runs, rate-limit counters. No student data. See "Data handling".
+- **D1 database `holy-nudge`**: leaders (with only a hash of each link token), push subscriptions, the Pushpay tokens (encrypted), job runs, rate-limit counters, the nudge pause and planned breaks. No student data. See "Data handling".
 
 Secrets live in Cloudflare, never in git:
 
@@ -41,7 +41,7 @@ curl -X POST 'http://localhost:8787/run?force=1' -H "X-Job-Trigger-Key: <JOB_TRI
 npm test && npm run typecheck
 ```
 
-Open the printed `http://localhost:8788/l/<token>` link (printed once; run `add-leader` again with `--new-link` for another). Push needs real Google Chrome (or Safari/Firefox); Playwright's bundled Chromium cannot subscribe. On localhost, `?mock=leader` or `?mock=admin` shows the views with built-in sample data and no API. Before-launch (non-staff) previews: `?mock=prelaunch` (starts at onboarding; add `&fake=1` to click through to the finished screen), `?mock=prelaunch-off` (notifications not on: the "finish setting up" screen) and `?mock=prelaunch-done` (the "you're all set" screen). `?mock=reconnect` shows the "We're reconnecting to the church system" screen (the server's 503 `reconnect_needed`). `?mock=admin-sample` shows staff with the "sample data" note, `?mock=manager` a queue coordinator who is not staff. With either, `&tab=team` opens the Team tab and `&match=17` opens the Lead chooser on a leader who is not matched yet (`&match=11` on one who is). `&sim=ios-safari`, `&sim=denied` etc. still override the device situation.
+Open the printed `http://localhost:8788/l/<token>` link (printed once; run `add-leader` again with `--new-link` for another). Push needs real Google Chrome (or Safari/Firefox); Playwright's bundled Chromium cannot subscribe. On localhost, `?mock=leader` or `?mock=admin` shows the views with built-in sample data and no API. Before-launch (non-staff) previews: `?mock=prelaunch` (starts at onboarding; add `&fake=1` to click through to the finished screen), `?mock=prelaunch-off` (notifications not on: the "finish setting up" screen) and `?mock=prelaunch-done` (the "you're all set" screen). `?mock=reconnect` shows the "We're reconnecting to the church system" screen (the server's 503 `reconnect_needed`). `?mock=admin-sample` shows staff with the "sample data" note, `?mock=manager` a queue coordinator who is not staff. With either, `&tab=team` opens the Team tab and `&match=17` opens the Lead chooser on a leader who is not matched yet (`&match=11` on one who is). `?mock=admin&tab=settings` opens Settings with made-up breaks dated from today (saves change them in memory); `?mock=admin-break` and `?mock=admin-paused` show staff during a break or with nudges paused, and `?mock=break` and `?mock=paused` a servant leader with the calm "nudges are on break" line. `&sim=ios-safari`, `&sim=denied` etc. still override the device situation.
 
 ## Deploy
 
@@ -114,7 +114,18 @@ While the app is on sample data, only the owner gets these pushes. Once real dat
 
 Still at most one push per person, and when it goes out it carries the full counts, the same numbers the app shows, not just what triggered it. The app's lists are unchanged, except that the Unassigned tab now lists every unassigned student however recently they arrived.
 
-"New" means the student entered the queue after the last successful morning run started (the very first run counts the last 24 hours). Nothing about students is kept to work this out, only the time of each run in `job_runs`. Lead may give only a date for when someone entered a queue; such a student counts from the end of that day, so they can be nudged two mornings running but are never missed. A failed run does not count, page views never move it, a push that was due but reached none of a person's devices is tried again the next morning for that person alone (the run summary keeps their leader row id and the window start in `retryFrom`, nothing about students), and each run's summary counts how many people were skipped for having nothing new or overdue (`skippedNothingNewOrOverdue`). Lead does not say when a card was assigned, so a student assigned to you days after they arrived is not "new" for you: they appear on your list at once, and the push follows once they are overdue.
+"New" means the student entered the queue after the last successful morning run started (the very first run counts the last 24 hours). Nothing about students is kept to work this out, only the time of each run in `job_runs`. Lead may give only a date for when someone entered a queue; such a student counts from the end of that day, so they can be nudged two mornings running but are never missed. A failed run does not count, nor does a quiet one (a break or the pause: see "Pausing nudges and planning breaks"), page views never move it, a push that was due but reached none of a person's devices is tried again the next morning for that person alone (the run summary keeps their leader row id and the window start in `retryFrom`, nothing about students), and each run's summary counts how many people were skipped for having nothing new or overdue (`skippedNothingNewOrOverdue`). Lead does not say when a card was assigned, so a student assigned to you days after they arrived is not "new" for you: they appear on your list at once, and the push follows once they are overdue.
+
+## Pausing nudges and planning breaks
+
+Staff (rows flagged `--admin`, the owner included) open the **Settings** tab, after Team. Coordinators who are not staff do not see it. See decision 30 in [docs/DECISIONS.md](docs/DECISIONS.md).
+
+- **Pause everything:** turn the **All nudges** switch off and confirm. No morning nudge goes to anyone until it is turned back on (no confirming needed for that). Use it for anything unplanned.
+- **Plan a break:** tap **Add a break**, give it a name (up to 40 characters) and pick the first and last quiet day. Both days are quiet: the first day is the first morning with no nudge, the last day the last; nudges come back the next morning. For example, a last nudge on Sunday Dec 13 and the first one back on Monday Jan 18 is a break from Dec 14 to Jan 17. Tap a break to change or delete it. Breaks may not overlap, and are at most a year long.
+- The line under the switch always says what will happen next ("Last nudge Sun, Dec 13. Next nudge Mon, Jan 18."). While nudges are quiet, everyone sees one calm line at the top of the app saying so; their lists work as usual.
+- Breaks are not repeated each year. The first morning after a break, if no later break is planned, the owner gets one reminder to add the next one.
+
+On a quiet morning the job still runs at 8am: it reads Lead (keeping the connection fresh), syncs leaders, and alerts the owner on a failure or lost connection exactly as on any other day. Only the nudges are held back. The run's summary in `job_runs` says `"quiet": "break"` or `"paused"` and counts how many people would have been nudged (`quietHeld`); `breakReminderSent` counts the owner's devices that got the reminder. Days are counted in `timeZone` (America/Chicago).
 
 ## Configuration
 
@@ -157,6 +168,7 @@ What is stored (D1, the only database):
 - Pushpay OAuth tokens: AES-256-GCM encrypted under `TOKEN_ENC_KEY` (a Cloudflare secret, not in D1).
 - Job runs: counts, and on failure the stage, reason and error class name.
 - Rate-limit counters: leader id, window start, count.
+- Nudge settings: whether every nudge is paused (and when that last changed), and each planned break's name and first and last day.
 
 What is never stored or logged: student names, phones, emails or any other ChMS person data (fetched live for each page view and held only in memory and on the leader's screen), personal links or tokens in plaintext, ChMS error messages. Push messages carry counts only. Student email is not sent to the app at all. Logs carry counts, ids of queues, stage, reason and error class names.
 

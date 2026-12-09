@@ -1,5 +1,6 @@
+import { byFirstDay, rangesOverlap, type NudgeBreak } from '../src/core/breaks';
 import { holdsLeadPerson, type Merge } from '../src/core/match';
-import type { JobRunSummary, LeaderRow, NewSubscription, Store, SubscriptionRow } from '../src/db';
+import type { JobRunSummary, LeaderRow, NewBreak, NewSubscription, Store, SubscriptionRow } from '../src/db';
 import type { PushPayload } from '../src/push/payload';
 import type { PushSender, SendResult } from '../src/push/sender';
 
@@ -21,7 +22,12 @@ export class FakeStore implements Store {
   subs: SubscriptionRow[] = [];
   runs: FakeRun[] = [];
   rate = new Map<string, { windowStart: number; count: number }>();
+  /** Nudges switched off by hand (nudge_settings.paused), and when that last changed. */
+  paused = false;
+  pausedChangedAt: string | null = null;
+  breaks: NudgeBreak[] = [];
   private nextId = 1;
+  private nextBreakId = 1;
 
   addLeader(over: Partial<Omit<FakeLeader, 'id'>> & { name: string }, devices = 0): number {
     const id = this.nextId++;
@@ -152,14 +158,50 @@ export class FakeStore implements Store {
     r.ok = ok;
     r.summary = summary;
   }
+  /** Finished ok and not quiet (a quiet run told nobody anything, so it does not move the window). */
+  private nudgingRuns() {
+    return this.runs.filter((r) => r.ok === true && (r.summary?.quiet ?? null) === null);
+  }
   async lastSuccessfulRunStart() {
-    const ok = this.runs.filter((r) => r.ok === true).map((r) => r.startedAt.getTime());
+    const ok = this.nudgingRuns().map((r) => r.startedAt.getTime());
     return ok.length ? new Date(Math.max(...ok)) : null;
   }
   async lastRunRetryFrom() {
-    const ok = this.runs.filter((r) => r.ok === true).sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime() || b.id - a.id)[0];
+    const ok = this.nudgingRuns().sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime() || b.id - a.id)[0];
     const v = ok?.summary?.retryFrom;
     return v && typeof v === 'object' ? { ...v } : {};
+  }
+  async nudgeSettings() {
+    return { paused: this.paused, breaks: [...this.breaks].sort(byFirstDay).map((b) => ({ ...b })) };
+  }
+  async setPaused(paused: boolean, at: Date) {
+    if (paused === this.paused) return;
+    this.paused = paused;
+    this.pausedChangedAt = at.toISOString();
+  }
+  async addBreak(b: NewBreak, today: string, maxOpen: number) {
+    if (this.breaks.some((o) => rangesOverlap(o, b))) return null;
+    if (this.breaks.filter((o) => o.lastDay >= today).length >= maxOpen) return null;
+    const id = this.nextBreakId++;
+    this.breaks.push({ id, ...b });
+    return id;
+  }
+  async updateBreak(id: number, b: NewBreak) {
+    const row = this.breaks.find((o) => o.id === id);
+    if (!row || this.breaks.some((o) => o.id !== id && rangesOverlap(o, b))) return false;
+    Object.assign(row, b);
+    return true;
+  }
+  async deleteBreak(id: number) {
+    const before = this.breaks.length;
+    this.breaks = this.breaks.filter((o) => o.id !== id);
+    return this.breaks.length < before;
+  }
+  /** Plan a break directly (tests). */
+  plan(name: string, firstDay: string, lastDay: string): number {
+    const id = this.nextBreakId++;
+    this.breaks.push({ id, name, firstDay, lastDay });
+    return id;
   }
   /** Record a finished run, as a previous morning would have left it. */
   addRun(startedAt: Date, ok: boolean) {

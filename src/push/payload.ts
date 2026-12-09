@@ -52,8 +52,10 @@ export function testPayload(): PushPayload {
  * - incomplete: ChMS returned fewer people than its own counts say (possibly partial visibility).
  * - datasource: any other failure reading ChMS (API errors, Workflows migration, timeouts).
  * - job: something after the data was read (database, push sending).
+ * - no_breaks_planned: not a failure. The first morning after a break, when no later break is planned, the owner
+ *   is reminded once to add the next one (docs/DECISIONS.md, 30).
  */
-export type AlertReason = 'reauth' | 'not_configured' | 'incomplete' | 'datasource' | 'job';
+export type AlertReason = 'reauth' | 'not_configured' | 'incomplete' | 'datasource' | 'job' | 'no_breaks_planned';
 
 const ALERTS: Record<AlertReason, { title: string; body: string }> = {
   reauth: { title: 'Pushpay connection lost', body: 'A Master Admin needs to approve it again' },
@@ -61,6 +63,7 @@ const ALERTS: Record<AlertReason, { title: string; body: string }> = {
   incomplete: { title: 'Only part of the ChMS data came through', body: 'No nudges went out this morning' },
   datasource: { title: 'Could not read ChMS this morning', body: 'No nudges went out' },
   job: { title: 'Problem running this morning', body: 'Some nudges may not have gone out' },
+  no_breaks_planned: { title: 'Nudges are back on today', body: 'No more breaks are planned. Add the next one in Settings when you know it.' },
 };
 
 export function alertPayload(reason: AlertReason): PushPayload {

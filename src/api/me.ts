@@ -1,5 +1,6 @@
 // Builds the GET /api/me response (docs/ARCHITECTURE.md "JSON contract").
 import { isReconnectNeeded } from '../chms/tokens';
+import { NO_SETTINGS, type NudgeSettings } from '../core/breaks';
 import { computeNudges, queueIdsForKeys, upcomingFor, type AdminResult } from '../core/behind';
 import { MAX_PHONE_LOOKUPS } from '../chms/pushpay';
 import { availableLeadPeople } from '../core/match';
@@ -9,6 +10,7 @@ import type { HolyNudgeConfig, Queue, QueueEntry, Status } from '../core/types';
 import { errorClassName } from '../core/errors';
 import type { LeaderRow, Store } from '../db';
 import { coordinatorScopes, globalAdminView, peopleSeen, syncLeaders, type Snapshot } from '../job/load';
+import { nudgesJson, type NudgesJson } from './settings';
 
 export interface ItemJson {
   entryId: string;
@@ -104,6 +106,12 @@ export interface MeJson {
     /** Staff only, with `leaders`: who a leader can be matched to (POST /api/leader-match). */
     leadPeople?: LeadPersonJson[];
   };
+  /**
+   * Whether morning nudges are quiet today and why (a planned break, with the first day back, or paused by hand),
+   * for everyone signed in. `settings` (the pause, the breaks and a plain schedule) is for staff only
+   * (is_admin, which includes the owner), never for coordinators who are not staff. docs/DECISIONS.md, 30.
+   */
+  nudges: NudgesJson;
   generatedAt: string;
 }
 
@@ -146,6 +154,8 @@ export interface BuildMeInput {
   /** All leader rows (only needed for admins; may be just [leader] otherwise). */
   leaders: LeaderRow[];
   now: Date;
+  /** The hand pause and the breaks on record (Store.nudgeSettings). Omitted: nothing paused, no breaks. */
+  nudgeSettings?: NudgeSettings;
 }
 
 /**
@@ -172,8 +182,10 @@ export function isPreLaunchFor(config: Pick<HolyNudgeConfig, 'dataSource' | 'aud
   return !leaderAccess(config, leader).seesData;
 }
 
-export function buildMe({ config, snapshot, leader, leaders, now }: BuildMeInput): MeJson {
+export function buildMe({ config, snapshot, leader, leaders, now, nudgeSettings = NO_SETTINGS }: BuildMeInput): MeJson {
   const generatedAt = now.toISOString().replace(/\.\d{3}Z$/, 'Z');
+  // Staff (is_admin, the owner included) get the settings; everyone else, coordinators too, only the quiet line.
+  const quietNow = nudgesJson(nudgeSettings, zonedDate(now, config.timeZone), leader.isAdmin);
   if (isPreLaunchFor(config, leader)) {
     // Even if a snapshot was passed in, none of it is used.
     return {
@@ -181,6 +193,7 @@ export function buildMe({ config, snapshot, leader, leaders, now }: BuildMeInput
       live: false,
       behind: [],
       upcoming: [],
+      nudges: quietNow,
       generatedAt,
     };
   }
@@ -223,6 +236,7 @@ export function buildMe({ config, snapshot, leader, leaders, now }: BuildMeInput
           return { ...rest, daysUntilDue };
         })
       : [],
+    nudges: quietNow,
     generatedAt,
   };
 
@@ -263,7 +277,7 @@ export function buildMe({ config, snapshot, leader, leaders, now }: BuildMeInput
 }
 
 export interface ResolveMeInput {
-  store: Pick<Store, 'upsertLeaders' | 'listLeaders' | 'applyMatches'>;
+  store: Pick<Store, 'upsertLeaders' | 'listLeaders' | 'applyMatches' | 'nudgeSettings'>;
   config: HolyNudgeConfig;
   leader: LeaderRow;
   now: Date;
@@ -283,7 +297,8 @@ export type ResolveMeResult = { ok: true; me: MeJson } | { ok: false; errorName:
 export async function resolveMe({ store, config, leader, now, loadSnapshot, loadPhones }: ResolveMeInput): Promise<ResolveMeResult> {
   if (isPreLaunchFor(config, leader)) {
     // No snapshot, no leader list: nothing from the data source is read for this person.
-    return { ok: true, me: buildMe({ config, snapshot: { queues: [], entries: [] }, leader, leaders: [leader], now }) };
+    const nudgeSettings = await store.nudgeSettings();
+    return { ok: true, me: buildMe({ config, snapshot: { queues: [], entries: [] }, leader, leaders: [leader], now, nudgeSettings }) };
   }
   let snapshot: Snapshot;
   try {
@@ -306,7 +321,7 @@ export async function resolveMe({ store, config, leader, now, loadSnapshot, load
     // Coordinators see notification status for the leaders in their queues; no link features.
     leaders = await store.listLeaders();
   }
-  const me = buildMe({ config, snapshot, leader, leaders, now });
+  const me = buildMe({ config, snapshot, leader, leaders, now, nudgeSettings: await store.nudgeSettings() });
   if (loadPhones && (me.behind.length > 0 || me.upcoming.length > 0)) await addOwnPhones(me, snapshot, loadPhones);
   return { ok: true, me };
 }

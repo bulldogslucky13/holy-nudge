@@ -29,7 +29,7 @@ vi.mock('../src/chms/index', async (orig) => {
   return { ...real, createDataSource: (config: never, env: never, now: Date) => (mode.live ? createFixtureSource(now, 'America/Chicago') : real.createDataSource(config, env, now)) };
 });
 
-const MIGRATIONS = ['migrations/0001_init.sql', 'migrations/0002_oauth.sql', 'migrations/0003_link_tokens.sql', 'migrations/0004_lead_match.sql', 'migrations/0005_queue_coordinators.sql'];
+const MIGRATIONS = ['migrations/0001_init.sql', 'migrations/0002_oauth.sql', 'migrations/0003_link_tokens.sql', 'migrations/0004_lead_match.sql', 'migrations/0005_queue_coordinators.sql', 'migrations/0007_nudge_breaks.sql'];
 const HOST = 'https://holynudge.cameronbristol.xyz';
 
 let t: TestD1;
@@ -465,7 +465,7 @@ describe('GET /api/me and matching', () => {
     const before = withoutVisit();
     for (const who of [tok.leader, tok.newbie]) {
       const body = (await (await call(me, '/api/me', who)).json()) as Record<string, unknown>;
-      expect(Object.keys(body).sort()).toEqual(['behind', 'generatedAt', 'leader', 'live', 'upcoming']);
+      expect(Object.keys(body).sort()).toEqual(['behind', 'generatedAt', 'leader', 'live', 'nudges', 'upcoming']);
     }
     expect(withoutVisit()).toEqual(before);
     expect(rowById(byName)!.chms).toBeNull();

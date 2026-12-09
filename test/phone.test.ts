@@ -116,7 +116,7 @@ vi.mock('../src/chms/index', async (orig) => {
 });
 
 const HOST = 'https://holynudge.example.com';
-const MIGRATIONS = ['migrations/0001_init.sql', 'migrations/0002_oauth.sql', 'migrations/0003_link_tokens.sql', 'migrations/0004_lead_match.sql', 'migrations/0005_queue_coordinators.sql'];
+const MIGRATIONS = ['migrations/0001_init.sql', 'migrations/0002_oauth.sql', 'migrations/0003_link_tokens.sql', 'migrations/0004_lead_match.sql', 'migrations/0005_queue_coordinators.sql', 'migrations/0007_nudge_breaks.sql'];
 const tok = {
   lee: 'lee-token-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
   staff: 'staff-token-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',

@@ -887,6 +887,146 @@ dialog.confirm::backdrop { background: rgba(27, 32, 41, 0.6); }
 .empty-line { display: grid; gap: 4px; justify-items: start; padding: 4px 0; }
 .chosen-line { font-weight: 600; }
 
+/* ---------- nudges on a break or paused: one calm line for everyone (not a warning: no clay) ---------- */
+
+/* flow-root: the note's margins stay inside the wrapper, so its height is the same clipped or not while it grows. */
+.quiet-wrap { display: flow-root; }
+.quiet-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 10px 0 6px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--card-soft);
+  color: var(--text);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+.quiet-note::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  background: var(--accent);
+  -webkit-mask: url("/sprig.svg") center / contain no-repeat;
+  mask: url("/sprig.svg") center / contain no-repeat;
+}
+
+/* ---------- settings (staff): the switch and the breaks ---------- */
+
+.set-group { display: grid; gap: 8px; margin-bottom: 26px; }
+.set-label {
+  margin: 0;
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+.set-sub { padding: 0 4px; }
+.set-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 64px;
+  padding: 12px 16px;
+}
+.set-row-text { display: grid; gap: 2px; min-width: 0; }
+.set-row-name { font-weight: 700; }
+.set-status { padding: 12px 16px 14px; border-top: 1px solid var(--line); font-size: 0.9rem; font-weight: 600; }
+.set-status > span { display: block; text-wrap: balance; }
+.set-note { padding: 0 4px; }
+.set-note:empty { display: none; }
+
+/* An on/off switch (button role=switch). Off: an outlined track with a small thumb. On: a filled track, the thumb at
+   the right in the card colour. Position and fill both change, so it never rests on colour alone. 52x32 to look at;
+   the ::after makes the tap target 44px tall without moving anything. */
+.switch {
+  position: relative;
+  flex: 0 0 auto;
+  width: 52px;
+  height: 32px;
+  padding: 0;
+  border: 2px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--card-soft);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.switch::after { content: ""; position: absolute; inset: -8px -4px; }
+.switch-thumb {
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--line-strong);
+  transform: translateY(-50%) scale(0.8);
+}
+.switch[aria-checked="true"] { background: var(--accent-text); border-color: var(--accent-text); }
+.switch[aria-checked="true"] .switch-thumb { background: var(--card); transform: translate(20px, -50%); }
+.switch[disabled] { cursor: default; opacity: 0.75; }
+
+/* The breaks: one list like "Coming up this week", each row opening its own edit panel. */
+.brk-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.brk-item + .brk-item { border-top: 1px solid var(--line); }
+.brk-row {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 60px;
+  padding: 10px 14px 10px 16px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.brk-row:focus-visible { outline-offset: -3px; }
+.brk-main { flex: 1 1 auto; display: grid; gap: 2px; min-width: 0; }
+.brk-name { font-weight: 700; overflow-wrap: anywhere; }
+.brk-dates { color: var(--muted); font-size: 0.9rem; }
+.brk-when { flex: 0 0 auto; }
+.brk-row[aria-expanded="true"] .fu-chevron { transform: translateY(2px) rotate(-135deg); }
+.brk-empty { padding: 4px 4px 0; }
+.brk-form { display: grid; gap: 8px; }
+.brk-item .brk-form { padding: 2px 16px 16px; }
+.brk-form .text-input { width: 100%; }
+.brk-days { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; margin-top: 4px; }
+.date-field { display: grid; gap: 8px; min-width: 0; }
+.text-input[type="date"] { min-width: 0; padding: 0 10px; }
+.text-input[type="date"]::-webkit-date-and-time-value { text-align: left; }
+.brk-preview { font-weight: 600; color: var(--accent-text); }
+.brk-preview:empty { display: none; }
+.brk-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
+.brk-btns .brk-delete { margin-left: auto; }
+.brk-form > .status-line:empty { display: none; }
+.brk-new { margin-top: 4px; }
+
 /* ---------- small layout helpers (instead of style attributes, so the CSP needs no 'unsafe-inline') ---------- */
 
 .gap-top { margin-top: 8px; }
@@ -900,10 +1040,11 @@ dialog.confirm::backdrop { background: rgba(27, 32, 41, 0.6); }
 /* ---------- pressed: immediate feedback under the finger (a state, not an animation, so it stays with Reduce Motion) ---------- */
 
 .btn:active, .tab:active { transform: scale(0.98); }
-.more-btn:active, button.match-icon:active { transform: scale(0.94); }
+.more-btn:active, button.match-icon:active, .switch:active { transform: scale(0.94); }
 details.group > summary:active,
 .fu-toggle:not(.static):active,
 .up-toggle:active,
+.brk-row:active,
 .match-more > summary:active,
 .role-option:active,
 .person-option:active { background-color: var(--press-tint); }
@@ -913,6 +1054,10 @@ details.group > summary:active,
 
 @media (prefers-reduced-motion: no-preference) {
   .btn, .tab, .refresh-btn, .more-btn, button.match-icon { transition: transform var(--motion-fast) var(--ease-out); }
+
+  /* The switch slides and fills over the same time as a drawer. */
+  .switch { transition: transform var(--motion-fast) var(--ease-out), background-color var(--motion-base) var(--ease-out), border-color var(--motion-base) var(--ease-out); }
+  .switch-thumb { transition: transform var(--motion-base) var(--ease-out), background-color var(--motion-base) var(--ease-out); }
 
   /* Chevrons turn with their drawer, over the same time. */
   details.group > summary::after,
@@ -925,6 +1070,8 @@ details.group > summary:active,
 
   /* A note that has just appeared (for example "Matched to ..."). */
   .appear { animation: fade-in var(--motion-base) var(--ease-out); }
+  /* What is about to be replaced (Settings: the summary, a Now or Next chip that moves) fades out first. */
+  .fade-away { animation: fade-out var(--motion-fast) var(--ease-in) forwards; }
 
   /* The link menu opens from its button. Closing is instant. */
   .menu:not([hidden]) { transform-origin: top right; animation: pop-in var(--motion-fast) var(--ease-out); }

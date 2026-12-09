@@ -1,4 +1,5 @@
 // D1 queries. The rest of the app talks to the Store interface so tests can use a fake.
+import type { NudgeBreak, NudgeSettings } from '../core/breaks';
 import type { Merge } from '../core/match';
 import { base64urlEncode } from '../push/base64url';
 
@@ -95,16 +96,42 @@ export interface Store {
    * `started_at` of the latest daily job run that finished successfully, or null if none has. The nudge
    * rules count a student as new when they entered a queue after this instant. Only the daily job writes
    * job_runs, so nothing else (GET /api/me, staff pages, test pushes) can move it. A run still in progress
-   * or one that failed is ok = 0 and never counts.
+   * or one that failed is ok = 0 and never counts. Nor does a quiet run (a break or the hand pause, summary
+   * `quiet` set): it told nobody anything, so the window stays where the last run that could nudge left it.
    */
   lastSuccessfulRunStart(): Promise<Date | null>;
   /**
-   * `retryFrom` of the latest successful daily run's summary: leader row id -> ISO instant. A person is
+   * `retryFrom` of the latest successful, not quiet, daily run's summary: leader row id -> ISO instant. A person is
    * listed when their push was due that morning but reached none of their devices; the instant is the
    * start of the window they were being told about, so the next run can look that far back for them.
    * Leader row ids and timestamps of our own runs only: nothing about any student.
    */
   lastRunRetryFrom(): Promise<Record<string, string>>;
+  /**
+   * The hand pause and every break on record (migration 0007), breaks ordered by first day. Read by the morning job
+   * and GET /api/me. Nothing about any student.
+   */
+  nudgeSettings(): Promise<NudgeSettings>;
+  /** Switch every nudge off (true) or back on (false). `updated_at` moves only when the value changes. */
+  setPaused(paused: boolean, at: Date): Promise<void>;
+  /**
+   * Add a break (days already validated), unless it overlaps one on record or `maxOpen` breaks that have not ended
+   * by `today` already exist. Both checks run inside the one INSERT, so two quick taps cannot both get in.
+   * Returns the new id, or null when refused.
+   */
+  addBreak(b: NewBreak, today: string, maxOpen: number): Promise<number | null>;
+  /** Change a break, unless the new days overlap another break. False when refused or the break is gone. */
+  updateBreak(id: number, b: NewBreak): Promise<boolean>;
+  /** Delete a break. False when there was none with this id. */
+  deleteBreak(id: number): Promise<boolean>;
+}
+
+export type { NudgeBreak, NudgeSettings };
+
+export interface NewBreak {
+  name: string;
+  firstDay: string;
+  lastDay: string;
 }
 
 /** 32 random bytes, base64url (43 chars). The personal-link secret; only its hash is stored. */
@@ -192,6 +219,12 @@ const SPARE_ROW = `
   AND NOT (d.revoked_at IS NULL AND (d.token_hash IS NOT NULL OR d.token IS NOT NULL))
   AND d.is_admin = 0 AND d.is_owner = 0
   AND NOT EXISTS (SELECT 1 FROM push_subscriptions s WHERE s.leader_id = d.id)`;
+
+// A run that may have nudged people: finished ok and not quiet. A quiet run (a break, or nudges paused by hand,
+// decision 30) reads Lead and records itself with `quiet` set in its summary, but tells nobody anything, so like a
+// failed run it does not move the "new" window or carry the retry list (decision 19): a student who arrived while
+// nudges were quiet is still new on the first morning they go out again. Summaries are always our own JSON.
+const NUDGING_RUN = `ok = 1 AND (CASE WHEN json_valid(summary) THEN json_extract(summary, '$.quiet') END) IS NULL`;
 
 export function createD1Store(db: D1Database): Store {
   return {
@@ -409,7 +442,7 @@ export function createD1Store(db: D1Database): Store {
     async lastSuccessfulRunStart() {
       // started_at is always toISOString() (fixed width, UTC), so text order is time order.
       const r = await db
-        .prepare(`SELECT started_at FROM job_runs WHERE ok = 1 ORDER BY started_at DESC, id DESC LIMIT 1`)
+        .prepare(`SELECT started_at FROM job_runs WHERE ${NUDGING_RUN} ORDER BY started_at DESC, id DESC LIMIT 1`)
         .first<{ started_at: string }>();
       if (!r) return null;
       const t = new Date(r.started_at);
@@ -418,9 +451,65 @@ export function createD1Store(db: D1Database): Store {
 
     async lastRunRetryFrom() {
       const r = await db
-        .prepare(`SELECT summary FROM job_runs WHERE ok = 1 ORDER BY started_at DESC, id DESC LIMIT 1`)
+        .prepare(`SELECT summary FROM job_runs WHERE ${NUDGING_RUN} ORDER BY started_at DESC, id DESC LIMIT 1`)
         .first<{ summary: string | null }>();
       return parseRetryFrom(r?.summary ?? null);
+    },
+
+    async nudgeSettings() {
+      const row = await db.prepare(`SELECT paused FROM nudge_settings WHERE id = 1`).first<{ paused: number }>();
+      const { results } = await db
+        .prepare(`SELECT id, name, first_day, last_day FROM nudge_breaks ORDER BY first_day, last_day, id`)
+        .all<{ id: number; name: string; first_day: string; last_day: string }>();
+      const breaks = results.map((r) => ({
+        id: r.id,
+        name: r.name,
+        firstDay: r.first_day,
+        lastDay: r.last_day,
+      }));
+      return { paused: row?.paused === 1, breaks };
+    },
+
+    async setPaused(paused, at) {
+      await db
+        .prepare(
+          `INSERT INTO nudge_settings (id, paused, updated_at) VALUES (1, ?1, ?2)
+           ON CONFLICT(id) DO UPDATE SET paused = excluded.paused, updated_at = excluded.updated_at
+             WHERE nudge_settings.paused <> excluded.paused`,
+        )
+        .bind(paused ? 1 : 0, at.toISOString())
+        .run();
+    },
+
+    async addBreak(b, today, maxOpen) {
+      // Overlap: another break shares a day. Open: a break that has not ended by today (counted toward the limit).
+      const r = await db
+        .prepare(
+          `INSERT INTO nudge_breaks (name, first_day, last_day)
+           SELECT ?1, ?2, ?3
+           WHERE NOT EXISTS (SELECT 1 FROM nudge_breaks o WHERE o.first_day <= ?3 AND ?2 <= o.last_day)
+             AND (SELECT COUNT(*) FROM nudge_breaks o WHERE o.last_day >= ?4) < ?5
+           RETURNING id`,
+        )
+        .bind(b.name, b.firstDay, b.lastDay, today, maxOpen)
+        .first<{ id: number }>();
+      return r?.id ?? null;
+    },
+
+    async updateBreak(id, b) {
+      const r = await db
+        .prepare(
+          `UPDATE nudge_breaks SET name = ?2, first_day = ?3, last_day = ?4
+           WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM nudge_breaks o WHERE o.id <> ?1 AND o.first_day <= ?4 AND ?3 <= o.last_day)`,
+        )
+        .bind(id, b.name, b.firstDay, b.lastDay)
+        .run();
+      return r.meta.changes === 1;
+    },
+
+    async deleteBreak(id) {
+      const r = await db.prepare(`DELETE FROM nudge_breaks WHERE id = ?1`).bind(id).run();
+      return r.meta.changes === 1;
     },
   };
 }
